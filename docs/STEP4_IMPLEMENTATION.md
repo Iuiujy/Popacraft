@@ -18,7 +18,7 @@ Step 4 builds the community and discovery layer on top of Popa identity. D1 and 
 - Account-scoped favorites and recent-visit history; owner-controlled external cover/resource links.
 - Server reports automatically move a listing to review after repeated independent reports; moderators can restore or suspend it.
 - Favorites and recent-played metadata are private to the account.
-- Sponsored/promoted entries must be visibly disclosed. Reports, moderation state, and takedown history are required before public listing.
+- Sponsored/promoted entries are not supported in this step. There is no paid placement. Reports, moderation state, and takedown history are required before public listing.
 
 ### 4.3 Sipa portal
 - Web portal uses the same Popa API and permission checks as the game.
@@ -29,10 +29,10 @@ Step 4 builds the community and discovery layer on top of Popa identity. D1 and 
 ### 4.4 Integration and hardening
 - Shared API contract and stable error envelope.
 - Cross-client consistency, pagination, idempotency, rate limits, content reporting, deletion, and privacy tests.
-- Fabric tablet integration is additive; limited mode remains functional when the server component is absent.
+- Fabric tablet includes Pepa public server discovery plus Tapa sign-in, friend, conversation, and offline message screens; limited mode remains functional when the server component is absent.
 
 ## Initial data model (4.1)
-Migration `0005_tapa_social.sql` establishes privacy preferences, friend requests, canonical friendships, blocks, direct conversations, conversation membership, messages, and message reports. It does not imply that these features are already exposed by the API.
+Migration `0006_tapa_social.sql` establishes privacy preferences, friend requests, canonical friendships, blocks, direct conversations, conversation membership, messages, and message reports. Follow-on migrations add Pepa metadata, text-only Tapa posts, and moderation appeals. These tables are exposed through the Worker API and Sipa portal.
 
 ## Safety and product rules
 - No unsolicited mass messaging; block checks apply in both directions.
@@ -46,9 +46,9 @@ Migration `0005_tapa_social.sql` establishes privacy preferences, friend request
 ## Exit criteria
 - Friend lifecycle, block precedence, privacy enforcement, direct messaging, feed visibility, and moderation pass request-level tests.
 - Directory listings have verifiable ownership, moderation, report/takedown, and promotion disclosure.
-- Sipa and Fabric surfaces use the same API rules.
+- Sipa and Fabric surfaces use the same API rules; game client tokens remain memory-only.
 - Offline delivery, pagination, duplicate submission, abuse throttling, deletion, and reconnect behavior are tested.
-- D1 migrations and Worker deployment are verified on the Free plan; no R2 or paid add-ons are present.
+- D1 migrations 0001–0009 and the Worker deployment are verified on the Free plan; Wrangler migration bookkeeping is recorded. No R2 or paid add-ons are present.
 
 
 ## Free-plan operation and quota behavior
