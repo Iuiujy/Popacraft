@@ -18,7 +18,7 @@ class PopaSchemaTests(unittest.TestCase):
     def test_expected_tables_exist(self):
         rows = self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         names = {row[0] for row in rows}
-        self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits","server_resource_links","account_privacy","friend_requests","friendships","account_blocks","direct_conversations","conversation_members","direct_messages","message_reports","account_presence","server_favorites","server_recent_plays","server_reports","account_roles","moderation_actions"}.issubset(names))
+        self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits","server_resource_links","account_privacy","friend_requests","friendships","account_blocks","direct_conversations","conversation_members","direct_messages","message_reports","account_presence","server_favorites","server_recent_plays","server_reports","account_roles","moderation_actions","social_posts","post_reports"}.issubset(names))
 
     def test_username_is_case_insensitive_unique(self):
         self.db.execute("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",0,1,1))
@@ -145,6 +145,17 @@ class PopaSchemaTests(unittest.TestCase):
         self.db.execute("INSERT INTO server_reports (id,server_id,reporter_id,reason,created_at) VALUES (?,?,?,?,?)", ("r1","s1","alice","spam",1))
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO server_reports (id,server_id,reporter_id,reason,created_at) VALUES (?,?,?,?,?)", ("r2","s1","alice","spam",2))
+
+
+    def test_social_post_visibility_and_report_uniqueness(self):
+        self.insert_social_account("alice")
+        self.insert_social_account("bob")
+        self.db.execute("INSERT INTO social_posts (id,author_id,body,visibility,created_at) VALUES (?,?,?,?,?)", ("p1","alice","hello","friends",1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO social_posts (id,author_id,body,visibility,created_at) VALUES (?,?,?,?,?)", ("p2","alice","bad","followers",2))
+        self.db.execute("INSERT INTO post_reports (id,post_id,reporter_id,reason,created_at) VALUES (?,?,?,?,?)", ("pr1","p1","bob","spam",3))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO post_reports (id,post_id,reporter_id,reason,created_at) VALUES (?,?,?,?,?)", ("pr2","p1","bob","spam",4))
 
     def test_email_verified_is_boolean(self):
         with self.assertRaises(sqlite3.IntegrityError):
