@@ -1,4 +1,5 @@
 import { handleCommunity } from "./community.mjs";
+import { portalResponse } from "./portal.mjs";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const VERIFY_TTL_MS = 15 * 60 * 1000;
 const PASSWORD_ITERATIONS = 210_000;
@@ -366,6 +367,8 @@ async function handle(request, env) {
     for (const [key, value] of Object.entries(headers)) merged.set(key, value);
     return new Response(response.body, { status: response.status, headers: merged });
   }
+  const portal = portalResponse(request);
+  if (portal) return portal;
   if (!env.DB) return json({ error: "SERVICE_UNAVAILABLE" }, 503);
   const route = request.method + " " + url.pathname;
   let response = await handleCommunity(request,env,url);
