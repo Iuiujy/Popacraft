@@ -48,3 +48,20 @@ CREATE TABLE IF NOT EXISTS server_reports (
   UNIQUE(server_id,reporter_id)
 );
 CREATE INDEX IF NOT EXISTS idx_server_reports_queue ON server_reports(status,created_at);
+
+CREATE TABLE IF NOT EXISTS account_roles (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('moderator','administrator')),
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(account_id,role)
+);
+CREATE TABLE IF NOT EXISTS moderation_actions (
+  id TEXT PRIMARY KEY,
+  moderator_id TEXT NOT NULL REFERENCES accounts(id),
+  subject_type TEXT NOT NULL CHECK (subject_type IN ('server','message','account')),
+  subject_id TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (length(action) BETWEEN 3 AND 40),
+  reason TEXT NOT NULL CHECK (length(reason) BETWEEN 3 AND 500),
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_moderation_actions_subject ON moderation_actions(subject_type,subject_id,created_at DESC);
