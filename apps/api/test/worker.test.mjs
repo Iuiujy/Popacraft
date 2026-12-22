@@ -52,3 +52,27 @@ test("unknown routes return a structured 404 when D1 is configured", async () =>
   assert.equal(response.status, 404);
   assert.equal((await response.json()).error, "NOT_FOUND");
 });
+
+test("Sipa portal is served without requiring a database connection", async () => {
+  const response = await worker.fetch(new Request("https://api.popacraft.example/portal"), {});
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /text\/html/);
+  assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  const html = await response.text();
+  assert.match(html, /Pepa 服务器发现/);
+  assert.match(html, /不支持上传自定义头像/);
+});
+
+test("Pepa public directory is accessible without a player session", async () => {
+  const DB = { prepare() { return { bind() { return this; }, async all() { return { results: [] }; } }; } };
+  const response = await worker.fetch(new Request("https://api.popacraft.example/v1/servers?version=1.21.11"), { ...env, DB });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { servers: [], limit: 20, offset: 0, filters: { q: "", version: "1.21.11", loader: "", region: "", tag: "" } });
+});
+
+test("Tapa privacy endpoints require a valid account session", async () => {
+  const DB = { prepare() { return { bind() { return this; }, async first() { return null; } }; } };
+  const response = await worker.fetch(new Request("https://api.popacraft.example/v1/me/privacy"), { ...env, DB });
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).error, "UNAUTHORIZED");
+});
