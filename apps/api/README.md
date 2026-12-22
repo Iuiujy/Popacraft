@@ -115,3 +115,24 @@ Popacraft does not use R2 or any object-storage service. Player avatars are gene
 
 ## Remaining Step 3 external integrations
 Microsoft account linking still requires registering an OAuth application and verifying the current official Microsoft/Minecraft authorization flow. Email delivery still requires a provider adapter; the internal outbox does not mean an email has been sent. Cloudflare resources remain uncreated and undeployed while deployment is paused.
+
+
+## Microsoft / Minecraft identity linking
+- Existing Popa accounts can start a Microsoft authorization-code + PKCE flow at GET /v1/auth/microsoft/start.
+- The callback exchanges the authorization code, performs Xbox Live and XSTS authentication, then requests the Minecraft Java profile.
+- Only the Minecraft Java profile UUID and display name are stored; Microsoft, Xbox, XSTS, and Minecraft access tokens are discarded.
+- No Microsoft password is collected. A Microsoft public-client application registration is required before the flow can run.
+- Configure MICROSOFT_CLIENT_ID as a Worker variable. The callback URI is defined in wrangler.toml and the OAuth flow is bound to a short-lived one-use state and PKCE verifier.
+- GET /v1/me/identities lists linked identities; DELETE /v1/me/identities/minecraft unlinks the current account.
+
+## Encrypted email delivery
+- Verification tokens are AES-GCM encrypted before being stored in the D1 outbox.
+- A Worker scheduled event polls the outbox every five minutes and uses Resend only when RESEND_API_KEY and EMAIL_FROM are configured.
+- Without provider credentials, queued messages are not marked delivered. Registration returns an explicit provider-not-configured state.
+- OUTBOX_ENCRYPTION_KEY is a base64-encoded 32-byte Worker secret. RESEND_API_KEY is also a Worker secret. EMAIL_FROM must be a verified sender address.
+- The repository contains no secret values. No email is claimed to have been sent unless the provider confirms success.
+
+## Free-plan capacity behavior
+- D1 and Workers are configured without R2 or other object storage.
+- The Worker returns SERVICE_BUSY with Retry-After for recognized D1 quota/busy failures and does not auto-upgrade or retry in a quota-amplifying loop.
+- Workers Free daily request limits and D1 read/write/storage quotas still apply. The UI displays service-busy errors; no paid-plan upgrade is triggered.
