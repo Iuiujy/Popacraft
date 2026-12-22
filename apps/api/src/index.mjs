@@ -159,7 +159,7 @@ async function verifyEmail(request, env) {
     env.DB.prepare("DELETE FROM email_outbox WHERE account_id=(SELECT account_id FROM email_verification_tokens WHERE token_hash=? AND expires_at>?) AND template='verify_email'").bind(hash, now),
     env.DB.prepare("DELETE FROM email_verification_tokens WHERE token_hash=? AND expires_at>?").bind(hash, now),
   ]);
-  if (!result?.[0]?.meta?.changes || !result?.[1]?.meta?.changes) return json({ error: "INVALID_OR_EXPIRED_TOKEN" }, 400);
+  if (!result?.[0]?.meta?.changes || !result?.[2]?.meta?.changes) return json({ error: "INVALID_OR_EXPIRED_TOKEN" }, 400);
   return json({ status: "verified", message: "Email address verified. You can now sign in." });
 }
 async function login(request, env) {
@@ -210,7 +210,7 @@ async function completeServerClaim(request, env) {
     env.DB.prepare("UPDATE server_claims SET consumed_at=?,redemption_id=? WHERE token_hash=? AND consumed_at IS NULL AND expires_at>?").bind(now, redemptionId, hash, now),
     env.DB.prepare("INSERT INTO servers (id,owner_id,name,status,created_at,updated_at) SELECT ?,owner_id,server_name,'active',?,? FROM server_claims WHERE token_hash=? AND redemption_id=?")
       .bind(serverId, now, now, hash, redemptionId),
-    env.DB.prepare("INSERT INTO server_credentials (id,server_id,token_hash,scopes_json,created_at) SELECT ?,?,?, '[\"server:presence\",\"resource:transfer\"]',? WHERE EXISTS (SELECT 1 FROM servers WHERE id=?)")
+    env.DB.prepare("INSERT INTO server_credentials (id,server_id,token_hash,scopes_json,created_at) SELECT ?,?,?, '[\"server:presence\"]',? WHERE EXISTS (SELECT 1 FROM servers WHERE id=?)")
       .bind(credentialId, serverId, tokenHash, now, serverId),
   ]);
   if (!results?.[0]?.meta?.changes || !results?.[1]?.meta?.changes || !results?.[2]?.meta?.changes) {
@@ -234,7 +234,7 @@ async function rotateServerCredential(request, env) {
   await env.DB.batch([
     env.DB.prepare("UPDATE server_credentials SET revoked_at=? WHERE server_id=? AND revoked_at IS NULL")
       .bind(now, serverId),
-    env.DB.prepare("INSERT INTO server_credentials (id,server_id,token_hash,scopes_json,created_at) VALUES (?,?,?,'[\"server:presence\",\"resource:transfer\"]',?)")
+    env.DB.prepare("INSERT INTO server_credentials (id,server_id,token_hash,scopes_json,created_at) VALUES (?,?,?,'[\"server:presence\"]',?)")
       .bind(credentialId, serverId, tokenHash, now),
   ]);
   return json({ serverId, serverToken: token, tokenType: "Bearer", message: "All previous credentials have been revoked. Store this token securely." });
