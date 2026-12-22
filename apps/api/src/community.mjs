@@ -336,6 +336,8 @@ export async function handleCommunity(request,env,url) {
   if(path==="/v1/moderation/message-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"messages"):reply({error:"FORBIDDEN"},403);
   const serverModeration=/^\/v1\/moderation\/server-reports\/([0-9a-f-]{36})$/.exec(path);if(serverModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"server",serverModeration[1]):reply({error:"FORBIDDEN"},403);
   const messageModeration=/^\/v1\/moderation\/message-reports\/([0-9a-f-]{36})$/.exec(path);if(messageModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"message",messageModeration[1]):reply({error:"FORBIDDEN"},403);
+  if(path==="/v1/moderation/post-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"posts"):reply({error:"FORBIDDEN"},403);
+  const postModeration=/^\/v1\/moderation\/post-reports\/([0-9a-f-]{36})$/.exec(path);if(postModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"post",postModeration[1]):reply({error:"FORBIDDEN"},403);
 async function isModerator(env,id) {
   return !!(await env.DB.prepare("SELECT 1 AS yes FROM account_roles WHERE account_id=? AND role IN ('moderator','administrator') LIMIT 1").bind(id).first());
 }
@@ -344,6 +346,7 @@ async function moderationQueue(env,type) {
     const rows=await env.DB.prepare("SELECT r.id,r.server_id,r.reporter_id,r.reason,r.status,r.created_at,s.name,s.listing_state FROM server_reports r JOIN servers s ON s.id=r.server_id WHERE r.status IN ('open','reviewing') ORDER BY r.created_at ASC LIMIT 100").all();
     return reply({reports:rows.results??[]});
   }
+  if(type==="posts") { const rows=await env.DB.prepare("SELECT r.id,r.post_id,r.reporter_id,r.reason,r.status,r.created_at,p.author_id,p.body,p.visibility FROM post_reports r JOIN social_posts p ON p.id=r.post_id WHERE r.status IN ('open','reviewing') ORDER BY r.created_at ASC LIMIT 100").all(); return reply({reports:rows.results??[]}); }
   const rows=await env.DB.prepare("SELECT r.id,r.message_id,r.reporter_id,r.reason,r.status,r.created_at,m.conversation_id,m.sender_id,m.body FROM message_reports r JOIN direct_messages m ON m.id=r.message_id WHERE r.status IN ('open','reviewing') ORDER BY r.created_at ASC LIMIT 100").all();
   return reply({reports:rows.results??[]});
 }
@@ -352,6 +355,16 @@ async function moderate(request,env,me,type,id) {
   const action=String(p.value.action??""),reason=typeof p.value.reason==="string"?p.value.reason.trim():"";
   if(reason.length<3||reason.length>500)return reply({error:"INVALID_MODERATION_REASON"},400);
   const now=Date.now();
+  if(type==="post") {
+    const report=await env.DB.prepare("SELECT id,post_id FROM post_reports WHERE id=?").bind(id).first();if(!report)return reply({error:"REPORT_NOT_FOUND"},404);
+    if(!["review","delete","dismiss"].includes(action))return reply({error:"INVALID_ACTION"},400);
+    const statements=[
+      env.DB.prepare("UPDATE post_reports SET status=?,resolved_at=? WHERE id=?").bind(action==="dismiss"?"dismissed":action==="review"?"reviewing":"actioned",action==="review"?null:now,id),
+      env.DB.prepare("INSERT INTO moderation_actions (id,moderator_id,subject_type,subject_id,action,reason,created_at) VALUES (?,?,'post',?,?,?,?)").bind(crypto.randomUUID(),me.id,report.post_id,action,reason,now)
+    ];
+    if(action==="delete")statements.push(env.DB.prepare("UPDATE social_posts SET body='',deleted_at=?,edited_at=? WHERE id=? AND deleted_at IS NULL").bind(now,now,report.post_id));
+    await env.DB.batch(statements);return reply({moderated:true});
+  }
   if(type==="server") {
     const report=await env.DB.prepare("SELECT id,server_id FROM server_reports WHERE id=?").bind(id).first();if(!report)return reply({error:"REPORT_NOT_FOUND"},404);
     if(!["review","suspend","restore","dismiss"].includes(action))return reply({error:"INVALID_ACTION"},400);
