@@ -15,6 +15,8 @@ public final class PopaCraftScreen extends Screen {
         int y = this.height - 52;
         this.addRenderableWidget(Button.builder(Component.literal("Refresh server directory"), button -> PopaApiClient.refreshServers())
                 .bounds(x, y, buttonWidth, 20).build());
+        this.addRenderableWidget(Button.builder(Component.literal("Tapa social"), button -> this.minecraft.setScreen(new PopaSocialScreen(this)))
+                .bounds(x, y - 24, buttonWidth, 20).build());
         this.addRenderableWidget(Button.builder(Component.literal("Close"), button -> this.onClose())
                 .bounds(x, y + 24, buttonWidth, 20).build());
         PopaApiClient.refreshServers();
@@ -41,7 +43,7 @@ public final class PopaCraftScreen extends Screen {
         }
         graphics.drawCenteredString(this.font,
                 "P = open tablet | Server-linked features still require the server component",
-                this.width / 2, this.height - 70, 0xAAAAAA);
+                this.width / 2, this.height - 96, 0xAAAAAA);
         super.render(graphics, mouseX, mouseY, delta);
     }
 
