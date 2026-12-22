@@ -251,12 +251,49 @@ async function reportServer(request,env,me,id) {
   const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM server_reports WHERE server_id=? AND status IN ('open','reviewing')").bind(id).first();if((count?.n??0)>=3)await env.DB.prepare("UPDATE servers SET listing_state='under_review',updated_at=? WHERE id=? AND listing_state='published'").bind(Date.now(),id).run();
   return reply({reported:true,listingUnderReview:(count?.n??0)>=3},201);
 }
+async function feed(request,env,me) {
+  const u=new URL(request.url),limit=Math.min(50,Math.max(1,Number.parseInt(u.searchParams.get("limit")??"30",10)||30)),before=Number.parseInt(u.searchParams.get("before")??"",10);
+  const sql="SELECT p.id,p.author_id,a.username,a.display_name,p.body,p.visibility,p.created_at,p.edited_at FROM social_posts p JOIN accounts a ON a.id=p.author_id WHERE p.deleted_at IS NULL AND "+(Number.isFinite(before)&&before>0?"p.created_at<? AND ":"")+"(p.author_id=? OR p.visibility='public' OR (p.visibility='friends' AND EXISTS (SELECT 1 FROM friendships f WHERE (f.account_low=? AND f.account_high=p.author_id) OR (f.account_high=? AND f.account_low=p.author_id)))) AND NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id=? AND b.blocked_id=p.author_id) OR (b.blocker_id=p.author_id AND b.blocked_id=?)) ORDER BY p.created_at DESC,p.id DESC LIMIT ?";
+  const params=Number.isFinite(before)&&before>0?[before,me.id,me.id,me.id,me.id,me.id,limit]:[me.id,me.id,me.id,me.id,me.id,limit];
+  const rows=await env.DB.prepare(sql).bind(...params).all();
+  return reply({posts:rows.results??[]});
+}
+async function createPost(request,env,me) {
+  if(await throttle(request,env,"social-post",10,5*60000))return limited();
+  const p=await body(request);if(p.error)return reply({error:"INVALID_REQUEST",message:p.error},400);
+  const text=typeof p.value.body==="string"?p.value.body.trim():"",visibility=p.value.visibility??"friends";
+  if(!text||text.length>1000)return reply({error:"INVALID_POST_BODY"},400);
+  if(!["public","friends","private"].includes(visibility))return reply({error:"INVALID_POST_VISIBILITY"},400);
+  const id=crypto.randomUUID(),now=Date.now();
+  await env.DB.prepare("INSERT INTO social_posts (id,author_id,body,visibility,created_at) VALUES (?,?,?,?,?)").bind(id,me.id,text,visibility,now).run();
+  return reply({post:{id,body:text,visibility,createdAt:now}},201);
+}
+async function deletePost(env,me,id) {
+  if(!uuid.test(id))return reply({error:"INVALID_POST_ID"},400);
+  const now=Date.now(),r=await env.DB.prepare("UPDATE social_posts SET body='',deleted_at=?,edited_at=? WHERE id=? AND author_id=? AND deleted_at IS NULL").bind(now,now,id,me.id).run();
+  return r.meta?.changes?reply({deleted:true}):reply({error:"POST_NOT_FOUND"},404);
+}
+async function reportPost(request,env,me,id) {
+  if(await throttle(request,env,"post-report",10,DAY))return limited();
+  const p=await body(request);if(p.error)return reply({error:"INVALID_REQUEST",message:p.error},400);
+  const reason=typeof p.value.reason==="string"?p.value.reason.trim():"";if(reason.length<3||reason.length>500)return reply({error:"INVALID_REPORT_REASON"},400);
+  const post=await env.DB.prepare("SELECT id,author_id FROM social_posts WHERE id=? AND deleted_at IS NULL").bind(id).first();
+  if(!post||post.author_id===me.id)return reply({error:"POST_NOT_REPORTABLE"},404);
+  if(await isBlocked(env,me.id,post.author_id))return reply({error:"INTERACTION_BLOCKED"},403);
+  try{await env.DB.prepare("INSERT INTO post_reports (id,post_id,reporter_id,reason,created_at) VALUES (?,?,?,?,?)").bind(crypto.randomUUID(),id,me.id,reason,Date.now()).run();}
+  catch{return reply({error:"POST_ALREADY_REPORTED"},409);}
+  return reply({reported:true},201);
+}
+async function recentList(env,me) {
+  const rows=await env.DB.prepare("SELECT s.id,s.name,s.cover_url,s.server_address,s.game_version,s.loader,s.region,r.last_played_at,r.play_count FROM server_recent_plays r JOIN servers s ON s.id=r.server_id WHERE r.account_id=? ORDER BY r.last_played_at DESC LIMIT 100").bind(me.id).all();
+  return reply({recent:rows.results??[]});
+}
 export async function handleCommunity(request,env,url) {
   const path=url.pathname,method=request.method;
   if(method==="GET"&&(path==="/"||path==="/portal"))return null;
   if(method==="GET"&&path==="/v1/servers")return listServers(request,env);
   const detail=/^\/v1\/servers\/([0-9a-f-]{36})$/.exec(path);if(method==="GET"&&detail)return serverDetail(env,detail[1]);
-  const needsAuth=path.startsWith("/v1/me/")||path.startsWith("/v1/friends")||path.startsWith("/v1/blocks")||path.startsWith("/v1/conversations")||path.startsWith("/v1/messages")||path.startsWith("/v1/presence")||path.startsWith("/v1/moderation")||(path.startsWith("/v1/servers/")&&(method==="PATCH"||path.endsWith("/report")&&method==="POST"));
+  const needsAuth=path.startsWith("/v1/me/")||path.startsWith("/v1/friends")||path.startsWith("/v1/blocks")||path.startsWith("/v1/conversations")||path.startsWith("/v1/messages")||path.startsWith("/v1/feed")||path.startsWith("/v1/posts")||path.startsWith("/v1/presence")||path.startsWith("/v1/moderation")||(path.startsWith("/v1/servers/")&&(method==="PATCH"||path.endsWith("/report")&&method==="POST"));
   const me=token(request)?await account(request,env):null;
   if(needsAuth&&!me)return reply({error:"UNAUTHORIZED"},401);
   if(method==="GET"&&path==="/v1/me/privacy")return reply({privacy:await privacy(env,me.id)});
@@ -268,6 +305,10 @@ export async function handleCommunity(request,env,url) {
     const sets=fields.map(k=>k+"=?").join(",");await env.DB.prepare("UPDATE account_privacy SET "+sets+",updated_at=? WHERE account_id=?").bind(...fields.map(k=>p.value[k]),Date.now(),me.id).run();
     return reply({privacy:await privacy(env,me.id)});
   }
+  if(method==="GET"&&path==="/v1/feed")return feed(request,env,me);
+  if(method==="POST"&&path==="/v1/posts")return createPost(request,env,me);
+  const postReport=/^\/v1\/posts\/([0-9a-f-]{36})\/reports$/.exec(path);if(method==="POST"&&postReport)return reportPost(request,env,me,postReport[1]);
+  const postDelete=/^\/v1\/posts\/([0-9a-f-]{36})$/.exec(path);if(method==="DELETE"&&postDelete)return deletePost(env,me,postDelete[1]);
   if(method==="GET"&&path==="/v1/friends")return listFriends(env,me);
   if(method==="POST"&&path==="/v1/friends/requests")return createFriendRequest(request,env,me);
   const req=/^\/v1\/friends\/requests\/([0-9a-f-]{36})\/(accept|decline|cancel)$/.exec(path);if(method==="POST"&&req)return mutateFriendRequest(env,me,req[1],req[2]);
@@ -287,6 +328,7 @@ export async function handleCommunity(request,env,url) {
   const profile=/^\/v1\/profiles\/([0-9a-f-]{36}|[A-Za-z0-9_]{3,16})$/.exec(path);if(method==="GET"&&profile)return publicProfile(env,me,profile[1]);
   const settings=/^\/v1\/servers\/([0-9a-f-]{36})\/settings$/.exec(path);if(method==="GET"&&settings){const row=await env.DB.prepare("SELECT id,name,directory_enabled,resources_enabled,rewards_enabled,join_broadcast_enabled,cover_url,website_url,qq_group,directory_description,server_address,game_version,loader,tags_json,region,listing_state FROM servers WHERE id=? AND owner_id=?").bind(settings[1],me.id).first();return row?reply({settings:row}):reply({error:"SERVER_NOT_FOUND"},404);}if(method==="PATCH"&&settings)return updateServerSettings(request,env,me,settings[1]);
   if(method==="GET"&&path==="/v1/me/server-favorites")return favorites(env,me);
+  if(method==="GET"&&path==="/v1/me/recent-servers")return recentList(env,me);
   const fav=/^\/v1\/me\/server-favorites\/([0-9a-f-]{36})$/.exec(path);if(fav&&method==="POST")return favorites(env,me,fav[1]);if(fav&&method==="DELETE")return favorites(env,me,fav[1],true);
   const recentMatch=/^\/v1\/me\/recent-servers\/([0-9a-f-]{36})$/.exec(path);if(method==="POST"&&recentMatch)return recent(env,me,recentMatch[1]);
   const serverReport=/^\/v1\/servers\/([0-9a-f-]{36})\/report$/.exec(path);if(method==="POST"&&serverReport)return reportServer(request,env,me,serverReport[1]);
