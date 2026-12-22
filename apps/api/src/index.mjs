@@ -225,6 +225,68 @@ async function revokeSessionById(request, env, sessionId) {
   return result.meta?.changes ? new Response(null,{status:204,headers:{"cache-control":"no-store"}}) : json({error:"SESSION_NOT_FOUND"},404);
 }
 
+
+function safeHttpsUrl(value) {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string" || value.length > 2048) return undefined;
+  try { const u = new URL(value); return u.protocol === "https:" && u.hostname && !u.username && !u.password ? u.toString() : undefined; }
+  catch { return undefined; }
+}
+async function listServers(request,env) {
+  const u = new URL(request.url);
+  const limit = Math.min(50,Math.max(1,Number.parseInt(u.searchParams.get("limit") ?? "20",10)||20));
+  const offset = Math.max(0,Number.parseInt(u.searchParams.get("offset") ?? "0",10)||0);
+  const rows = await env.DB.prepare("SELECT id,name,cover_url,website_url,qq_group FROM servers WHERE status='active' AND directory_enabled=1 ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?")
+    .bind(limit,offset).all();
+  return json({servers:rows.results ?? [],limit,offset});
+}
+async function serverSettings(request,env,id,update=false) {
+  const account = await requireAccount(request,env);
+  if (!account) return json({error:"UNAUTHORIZED"},401);
+  const exists = await env.DB.prepare("SELECT id FROM servers WHERE id=? AND owner_id=? AND status='active'").bind(id,account.id).first();
+  if (!exists) return json({error:"SERVER_NOT_FOUND"},404);
+  if (update) {
+    const p=await readJson(request);
+    if (p.error) return json({error:"INVALID_REQUEST",message:p.error},400);
+    const flags=["directoryEnabled","resourcesEnabled","rewardsEnabled","joinBroadcastEnabled"];
+    for (const key of flags) if (p.value[key]!==undefined && typeof p.value[key]!=="boolean") return json({error:"INVALID_SETTING",field:key},400);
+    const cover=p.value.coverUrl===undefined?null:safeHttpsUrl(p.value.coverUrl);
+    const website=p.value.websiteUrl===undefined?null:safeHttpsUrl(p.value.websiteUrl);
+    const qq=p.value.qqGroup===undefined?null:String(p.value.qqGroup).trim();
+    if (cover===undefined || website===undefined || (qq!==null&&(qq.length>100||/[\u0000-\u001f]/.test(qq)))) return json({error:"INVALID_SERVER_LINK"},400);
+    await env.DB.prepare("UPDATE servers SET directory_enabled=COALESCE(?,directory_enabled),resources_enabled=COALESCE(?,resources_enabled),rewards_enabled=COALESCE(?,rewards_enabled),join_broadcast_enabled=COALESCE(?,join_broadcast_enabled),cover_url=COALESCE(?,cover_url),website_url=COALESCE(?,website_url),qq_group=COALESCE(?,qq_group),updated_at=? WHERE id=?")
+      .bind(p.value.directoryEnabled??null,p.value.resourcesEnabled??null,p.value.rewardsEnabled??null,p.value.joinBroadcastEnabled??null,cover,website,qq,Date.now(),id).run();
+  }
+  const row=await env.DB.prepare("SELECT id,name,directory_enabled,resources_enabled,rewards_enabled,join_broadcast_enabled,cover_url,website_url,qq_group FROM servers WHERE id=?").bind(id).first();
+  return json({settings:row});
+}
+async function serverResources(request,env,id,resourceId=null) {
+  if (request.method==="GET") {
+    const server=await env.DB.prepare("SELECT id FROM servers WHERE id=? AND status='active' AND resources_enabled=1").bind(id).first();
+    if (!server) return json({error:"SERVER_NOT_FOUND"},404);
+    const rows=await env.DB.prepare("SELECT id,kind,title,version,description,resource_url,pack_url,contact_qq FROM server_resource_links WHERE server_id=? ORDER BY created_at DESC LIMIT 100").bind(id).all();
+    return json({resources:rows.results??[]});
+  }
+  const account=await requireAccount(request,env);
+  if (!account) return json({error:"UNAUTHORIZED"},401);
+  if (request.method==="DELETE"&&resourceId) {
+    const result=await env.DB.prepare("DELETE FROM server_resource_links WHERE id=? AND server_id=? AND server_id IN (SELECT id FROM servers WHERE owner_id=?)").bind(resourceId,id,account.id).run();
+    return result.meta?.changes?new Response(null,{status:204,headers:{"cache-control":"no-store"}}):json({error:"RESOURCE_NOT_FOUND"},404);
+  }
+  const server=await env.DB.prepare("SELECT id FROM servers WHERE id=? AND owner_id=? AND status='active' AND resources_enabled=1").bind(id,account.id).first();
+  if (!server) return json({error:"SERVER_NOT_FOUND_OR_DISABLED"},404);
+  const p=await readJson(request);
+  if (p.error) return json({error:"INVALID_REQUEST",message:p.error},400);
+  const kind=String(p.value.kind??""),title=String(p.value.title??"").trim(),version=String(p.value.version??"").trim();
+  const description=String(p.value.description??"").trim(),resource=safeHttpsUrl(p.value.resourceUrl),pack=safeHttpsUrl(p.value.packUrl);
+  const qq=p.value.contactQq==null?null:String(p.value.contactQq).trim();
+  if (!["resource","resource_pack"].includes(kind)||!title||title.length>80||version.length>40||description.length>500||resource===undefined||pack===undefined||(!resource&&!pack)||(qq&&(qq.length>100||/[\u0000-\u001f]/.test(qq)))) return json({error:"INVALID_RESOURCE_LINK"},400);
+  const rid=crypto.randomUUID(),now=Date.now();
+  await env.DB.prepare("INSERT INTO server_resource_links (id,server_id,kind,title,version,description,resource_url,pack_url,contact_qq,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(rid,id,kind,title,version,description,resource,pack,qq,now,now).run();
+  return json({id:rid,kind,title,version,description,resourceUrl:resource,packUrl:pack,contactQq:qq},201);
+}
+
 async function logout(request, env) {
   const token = bearerToken(request);
   if (token) await env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash=?").bind(await sha256Hex(token)).run();
@@ -307,7 +369,15 @@ async function handle(request, env) {
   const route = request.method + " " + url.pathname;
   let response;
   const sessionMatch = /^\/v1\/me\/sessions\/([0-9a-f-]{36})$/i.exec(url.pathname);
-  if (sessionMatch && request.method === "DELETE") response = await revokeSessionById(request,env,sessionMatch[1]);
+  const settingsMatch = /^\/v1\/servers\/([0-9a-f-]{36})\/settings$/i.exec(url.pathname);
+  const resourcesMatch = /^\/v1\/servers\/([0-9a-f-]{36})\/resources$/i.exec(url.pathname);
+  const resourceMatch = /^\/v1\/servers\/([0-9a-f-]{36})\/resources\/([0-9a-f-]{36})$/i.exec(url.pathname);
+  if (request.method==="GET"&&url.pathname==="/v1/servers") response=await listServers(request,env);
+  else if (settingsMatch&&request.method==="GET") response=await serverSettings(request,env,settingsMatch[1]);
+  else if (settingsMatch&&request.method==="PATCH") response=await serverSettings(request,env,settingsMatch[1],true);
+  else if (resourcesMatch&&["GET","POST"].includes(request.method)) response=await serverResources(request,env,resourcesMatch[1]);
+  else if (resourceMatch&&request.method==="DELETE") response=await serverResources(request,env,resourceMatch[1],resourceMatch[2]);
+  else if (sessionMatch && request.method === "DELETE") response = await revokeSessionById(request,env,sessionMatch[1]);
   else switch (route) {
     case "POST /v1/auth/register": response = await register(request, env); break;
     case "POST /v1/auth/verify-email": response = await verifyEmail(request, env); break;
