@@ -18,7 +18,7 @@ class PopaSchemaTests(unittest.TestCase):
     def test_expected_tables_exist(self):
         rows = self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         names = {row[0] for row in rows}
-        self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits","server_resource_links","account_privacy","friend_requests","friendships","account_blocks","direct_conversations","conversation_members","direct_messages","message_reports","account_presence","server_favorites","server_recent_plays","server_reports"}.issubset(names))
+        self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits","server_resource_links","account_privacy","friend_requests","friendships","account_blocks","direct_conversations","conversation_members","direct_messages","message_reports","account_presence","server_favorites","server_recent_plays","server_reports","account_roles","moderation_actions"}.issubset(names))
 
     def test_username_is_case_insensitive_unique(self):
         self.db.execute("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",0,1,1))
