@@ -33,7 +33,7 @@ test("preflight is accepted only for configured origins", async () => {
     method: "OPTIONS", headers: { origin: "https://portal.popacraft.example" },
   }), env);
   assert.equal(allowed.status, 204);
-  assert.equal(allowed.headers.get("access-control-allow-methods"), "GET,POST,OPTIONS");
+  assert.equal(allowed.headers.get("access-control-allow-methods"), "GET,POST,PATCH,PUT,DELETE,OPTIONS");
 
   const denied = await worker.fetch(new Request("https://api.popacraft.example/v1/me", {
     method: "OPTIONS", headers: { origin: "https://attacker.example" },
