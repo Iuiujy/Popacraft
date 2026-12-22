@@ -1,3 +1,4 @@
+import { handleCommunity } from "./community.mjs";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const VERIFY_TTL_MS = 15 * 60 * 1000;
 const PASSWORD_ITERATIONS = 210_000;
@@ -367,7 +368,8 @@ async function handle(request, env) {
   }
   if (!env.DB) return json({ error: "SERVICE_UNAVAILABLE" }, 503);
   const route = request.method + " " + url.pathname;
-  let response;
+  let response = await handleCommunity(request,env,url);
+  if (!response) {
   const sessionMatch = /^\/v1\/me\/sessions\/([0-9a-f-]{36})$/i.exec(url.pathname);
   const settingsMatch = /^\/v1\/servers\/([0-9a-f-]{36})\/settings$/i.exec(url.pathname);
   const resourcesMatch = /^\/v1\/servers\/([0-9a-f-]{36})\/resources$/i.exec(url.pathname);
@@ -401,6 +403,7 @@ async function handle(request, env) {
       break;
     }
     default: response = json({ error: "NOT_FOUND" }, 404);
+  }
   }
   const headers = corsHeaders(request, env);
   if (headers["access-control-allow-origin"]) {
