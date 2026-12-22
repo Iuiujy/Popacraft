@@ -12,6 +12,14 @@ The first Popa backend slice is a Cloudflare Worker-compatible module backed by 
 | POST | /v1/auth/login | Create a 30-day bearer session |
 | POST | /v1/auth/logout | Revoke the current session |
 | GET | /v1/me | Read the authenticated account profile |
+| GET/PATCH | /v1/me/profile | Read/update display name and bio; avatar is skin-derived |
+| GET | /v1/me/sessions | List active sessions |
+| DELETE | /v1/me/sessions/:id | Revoke one session |
+| POST | /v1/me/sessions/revoke-others | Revoke all other sessions |
+| GET | /v1/servers | List public server directory entries |
+| GET/PATCH | /v1/servers/:id/settings | Read/update owner-controlled service switches and external links |
+| GET/POST | /v1/servers/:id/resources | List/create server-provided external resource links |
+| DELETE | /v1/servers/:id/resources/:resourceId | Remove an external resource link |
 | POST | /v1/servers/claims | Create a ten-minute server enrollment claim |
 | POST | /v1/servers/claims/complete | Redeem a claim and issue a server credential once |
 | POST | /v1/servers/credentials/rotate | Revoke prior server credentials and issue a replacement |
@@ -54,3 +62,10 @@ node --check apps/api/src/index.mjs
 ```
 
 No Wrangler config is included yet. The project will use Cloudflare's currently recommended CLI workflow after the free account state and deployment method are confirmed.
+
+
+## File and external-link policy
+Popacraft does not use R2 or any object-storage service. Player avatars are generated client-side from Minecraft skins; uploads are disabled. Server covers are HTTPS links hosted by the server owner. Resource and resource-pack entries store metadata plus external HTTPS URLs and optional QQ contact details. The API never fetches, proxies, caches, or scans linked files. The UI must show the destination domain and warn that downloads are supplied by the server owner.
+
+## Remaining Step 3 external integrations
+Microsoft account linking still requires registering an OAuth application and verifying the current official Microsoft/Minecraft authorization flow. Email delivery still requires a provider adapter; the internal outbox does not mean an email has been sent. Cloudflare resources remain uncreated and undeployed while deployment is paused.
