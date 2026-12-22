@@ -169,7 +169,7 @@ async function markRead(env,me,id) {
 }
 async function deleteMessage(env,me,id) {
   if(!uuid.test(id))return reply({error:"INVALID_MESSAGE_ID"},400);
-  const now=Date.now(),r=await env.DB.prepare("UPDATE direct_messages SET body='',deleted_at=?,edited_at=? WHERE id=? AND sender_id=? AND deleted_at IS NULL").bind(now,now,id,me.id).run();
+  const now=Date.now(),r=await env.DB.prepare("UPDATE direct_messages SET body='[deleted]',deleted_at=?,edited_at=? WHERE id=? AND sender_id=? AND deleted_at IS NULL").bind(now,now,id,me.id).run();
   return r.meta?.changes?reply({deleted:true}):reply({error:"MESSAGE_NOT_FOUND"},404);
 }
 async function reportMessage(request,env,me,id) {
@@ -270,7 +270,7 @@ async function createPost(request,env,me) {
 }
 async function deletePost(env,me,id) {
   if(!uuid.test(id))return reply({error:"INVALID_POST_ID"},400);
-  const now=Date.now(),r=await env.DB.prepare("UPDATE social_posts SET body='',deleted_at=?,edited_at=? WHERE id=? AND author_id=? AND deleted_at IS NULL").bind(now,now,id,me.id).run();
+  const now=Date.now(),r=await env.DB.prepare("UPDATE social_posts SET body='[deleted]',deleted_at=?,edited_at=? WHERE id=? AND author_id=? AND deleted_at IS NULL").bind(now,now,id,me.id).run();
   return r.meta?.changes?reply({deleted:true}):reply({error:"POST_NOT_FOUND"},404);
 }
 async function reportPost(request,env,me,id) {
@@ -397,7 +397,7 @@ async function moderate(request,env,me,type,id) {
       env.DB.prepare("UPDATE post_reports SET status=?,resolved_at=? WHERE id=?").bind(action==="dismiss"?"dismissed":action==="review"?"reviewing":"actioned",action==="review"?null:now,id),
       env.DB.prepare("INSERT INTO moderation_actions (id,moderator_id,subject_type,subject_id,action,reason,created_at) VALUES (?,?,'post',?,?,?,?)").bind(crypto.randomUUID(),me.id,report.post_id,action,reason,now)
     ];
-    if(action==="delete")statements.push(env.DB.prepare("UPDATE social_posts SET body='',deleted_at=?,edited_at=? WHERE id=? AND deleted_at IS NULL").bind(now,now,report.post_id));
+    if(action==="delete")statements.push(env.DB.prepare("UPDATE social_posts SET body='[deleted]',deleted_at=?,edited_at=? WHERE id=? AND deleted_at IS NULL").bind(now,now,report.post_id));
     await env.DB.batch(statements);return reply({moderated:true});
   }
   if(type==="server") {
@@ -417,7 +417,7 @@ async function moderate(request,env,me,type,id) {
     env.DB.prepare("UPDATE message_reports SET status=?,resolved_at=? WHERE id=?").bind(action==="dismiss"?"dismissed":action==="review"?"reviewing":"actioned",action==="review"?null:now,id),
     env.DB.prepare("INSERT INTO moderation_actions (id,moderator_id,subject_type,subject_id,action,reason,created_at) VALUES (?,?,'message',?,?,?,?)").bind(crypto.randomUUID(),me.id,report.message_id,action,reason,now)
   ];
-  if(action==="delete")statements.push(env.DB.prepare("UPDATE direct_messages SET body='',deleted_at=?,edited_at=? WHERE id=? AND deleted_at IS NULL").bind(now,now,report.message_id));
+  if(action==="delete")statements.push(env.DB.prepare("UPDATE direct_messages SET body='[deleted]',deleted_at=?,edited_at=? WHERE id=? AND deleted_at IS NULL").bind(now,now,report.message_id));
   await env.DB.batch(statements);return reply({moderated:true});
 }
   return null;
