@@ -334,7 +334,7 @@ export async function handleCommunity(request,env,url) {
   const serverReport=/^\/v1\/servers\/([0-9a-f-]{36})\/report$/.exec(path);if(method==="POST"&&serverReport)return reportServer(request,env,me,serverReport[1]);
   if(method==="POST"&&path==="/v1/moderation-appeals")return createAppeal(request,env,me);
   if(path==="/v1/moderation/appeals"&&method==="GET")return (await isModerator(env,me.id))?appealsQueue(env):reply({error:"FORBIDDEN"},403);
-  const appealRoute=/^\\/v1\\/moderation\\/appeals\\/([0-9a-f-]{36})$/.exec(path);if(method==="PATCH"&&appealRoute)return (await isModerator(env,me.id))?resolveAppeal(request,env,me,appealRoute[1]):reply({error:"FORBIDDEN"},403);
+  const appealRoute=/^\/v1\/moderation\/appeals\/([0-9a-f-]{36})$/.exec(path);if(method==="PATCH"&&appealRoute)return (await isModerator(env,me.id))?resolveAppeal(request,env,me,appealRoute[1]):reply({error:"FORBIDDEN"},403);
   if(path==="/v1/moderation/server-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"servers"):reply({error:"FORBIDDEN"},403);
   if(path==="/v1/moderation/message-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"messages"):reply({error:"FORBIDDEN"},403);
   const serverModeration=/^\/v1\/moderation\/server-reports\/([0-9a-f-]{36})$/.exec(path);if(serverModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"server",serverModeration[1]):reply({error:"FORBIDDEN"},403);
