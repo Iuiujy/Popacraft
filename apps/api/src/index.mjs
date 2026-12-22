@@ -95,7 +95,7 @@ async function requireServer(request, env) {
   const token = bearerToken(request);
   if (!token) return null;
   return env.DB.prepare(
-    "SELECT s.id, s.name, s.owner_id, c.scopes_json FROM server_credentials c JOIN servers s ON s.id=c.server_id WHERE c.token_hash=? AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at>?)",
+    "SELECT s.id, s.name, s.owner_id, c.scopes_json FROM server_credentials c JOIN servers s ON s.id=c.server_id WHERE c.token_hash=? AND c.revoked_at IS NULL AND s.status='active' AND (c.expires_at IS NULL OR c.expires_at>?)",
   ).bind(await sha256Hex(token), Date.now()).first();
 }
 async function rateLimited(request, env, bucket, limit, windowMs) {
@@ -219,6 +219,8 @@ async function completeServerClaim(request, env) {
   return json({ server: { id: serverId }, serverToken: token, tokenType: "Bearer", message: "Store this token securely. It will not be shown again." }, 201);
 }
 async function rotateServerCredential(request, env) {
+  const rateWindow = 15 * 60 * 1000;
+  if (await rateLimited(request, env, "server-credential-rotate", 5, rateWindow)) return rateLimitResponse(rateWindow);
   const account = await requireAccount(request, env);
   if (!account) return json({ error: "UNAUTHORIZED" }, 401);
   if (account.email_verified !== 1) return json({ error: "EMAIL_NOT_VERIFIED" }, 403);
