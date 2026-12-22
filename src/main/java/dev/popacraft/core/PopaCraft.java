@@ -26,7 +26,6 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
 import java.util.EnumSet;
 import java.util.Properties;
-import java.util.concurrent.CompletableFuture;
 
 public final class PopaCraft implements ModInitializer {
     public static final String MOD_ID = "popacraft";
@@ -48,7 +47,7 @@ public final class PopaCraft implements ModInitializer {
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(Commands.literal("popacraft")
-                        .then(CommandManager.literal("claim")
+                        .then(Commands.literal("claim")
                                 .then(Commands.argument("code", StringArgumentType.word())
                                         .executes(context -> {
                                             CommandSourceStack source = context.getSource();
