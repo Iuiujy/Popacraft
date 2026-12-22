@@ -256,7 +256,7 @@ export async function handleCommunity(request,env,url) {
   if(method==="GET"&&(path==="/"||path==="/portal"))return null;
   if(method==="GET"&&path==="/v1/servers")return listServers(request,env);
   const detail=/^\/v1\/servers\/([0-9a-f-]{36})$/.exec(path);if(method==="GET"&&detail)return serverDetail(env,detail[1]);
-  const needsAuth=path.startsWith("/v1/me/")||path.startsWith("/v1/friends")||path.startsWith("/v1/blocks")||path.startsWith("/v1/conversations")||path.startsWith("/v1/messages")||path.startsWith("/v1/presence")||(path.startsWith("/v1/servers/")&&(method==="PATCH"||path.endsWith("/report")&&method==="POST"));
+  const needsAuth=path.startsWith("/v1/me/")||path.startsWith("/v1/friends")||path.startsWith("/v1/blocks")||path.startsWith("/v1/conversations")||path.startsWith("/v1/messages")||path.startsWith("/v1/presence")||path.startsWith("/v1/moderation")||(path.startsWith("/v1/servers/")&&(method==="PATCH"||path.endsWith("/report")&&method==="POST"));
   const me=needsAuth?await account(request,env):await account(request,env);
   if(needsAuth&&!me)return reply({error:"UNAUTHORIZED"},401);
   if(method==="GET"&&path==="/v1/me/privacy")return reply({privacy:await privacy(env,me.id)});
@@ -285,15 +285,15 @@ export async function handleCommunity(request,env,url) {
   if(method==="POST"&&path==="/v1/presence/heartbeat")return presenceHeartbeat(request,env,me);
   const presence=/^\/v1\/presence\/([0-9a-f-]{36})$/.exec(path);if(method==="GET"&&presence)return presenceFor(env,me,presence[1]);
   const profile=/^\/v1\/profiles\/([0-9a-f-]{36}|[A-Za-z0-9_]{3,16})$/.exec(path);if(method==="GET"&&profile)return publicProfile(env,me,profile[1]);
-  const settings=/^\\/v1\\/servers\\/([0-9a-f-]{36})\\/settings$/.exec(path);if(method==="GET"&&settings){const row=await env.DB.prepare("SELECT id,name,directory_enabled,resources_enabled,rewards_enabled,join_broadcast_enabled,cover_url,website_url,qq_group,directory_description,server_address,game_version,loader,tags_json,region,listing_state FROM servers WHERE id=? AND owner_id=?").bind(settings[1],me.id).first();return row?reply({settings:row}):reply({error:"SERVER_NOT_FOUND"},404);}if(method==="PATCH"&&settings)return updateServerSettings(request,env,me,settings[1]);
+  const settings=/^\/v1\/servers\/([0-9a-f-]{36})\/settings$/.exec(path);if(method==="GET"&&settings){const row=await env.DB.prepare("SELECT id,name,directory_enabled,resources_enabled,rewards_enabled,join_broadcast_enabled,cover_url,website_url,qq_group,directory_description,server_address,game_version,loader,tags_json,region,listing_state FROM servers WHERE id=? AND owner_id=?").bind(settings[1],me.id).first();return row?reply({settings:row}):reply({error:"SERVER_NOT_FOUND"},404);}if(method==="PATCH"&&settings)return updateServerSettings(request,env,me,settings[1]);
   if(method==="GET"&&path==="/v1/me/server-favorites")return favorites(env,me);
   const fav=/^\/v1\/me\/server-favorites\/([0-9a-f-]{36})$/.exec(path);if(fav&&method==="POST")return favorites(env,me,fav[1]);if(fav&&method==="DELETE")return favorites(env,me,fav[1],true);
   const recentMatch=/^\/v1\/me\/recent-servers\/([0-9a-f-]{36})$/.exec(path);if(method==="POST"&&recentMatch)return recent(env,me,recentMatch[1]);
   const serverReport=/^\/v1\/servers\/([0-9a-f-]{36})\/report$/.exec(path);if(method==="POST"&&serverReport)return reportServer(request,env,me,serverReport[1]);
   if(path==="/v1/moderation/server-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"servers"):reply({error:"FORBIDDEN"},403);
   if(path==="/v1/moderation/message-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"messages"):reply({error:"FORBIDDEN"},403);
-  const serverModeration=/^\\/v1\\/moderation\\/server-reports\\/([0-9a-f-]{36})$/.exec(path);if(serverModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"server",serverModeration[1]):reply({error:"FORBIDDEN"},403);
-  const messageModeration=/^\\/v1\\/moderation\\/message-reports\\/([0-9a-f-]{36})$/.exec(path);if(messageModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"message",messageModeration[1]):reply({error:"FORBIDDEN"},403);
+  const serverModeration=/^\/v1\/moderation\/server-reports\/([0-9a-f-]{36})$/.exec(path);if(serverModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"server",serverModeration[1]):reply({error:"FORBIDDEN"},403);
+  const messageModeration=/^\/v1\/moderation\/message-reports\/([0-9a-f-]{36})$/.exec(path);if(messageModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"message",messageModeration[1]):reply({error:"FORBIDDEN"},403);
 async function isModerator(env,id) {
   return !!(await env.DB.prepare("SELECT 1 AS yes FROM account_roles WHERE account_id=? AND role IN ('moderator','administrator') LIMIT 1").bind(id).first());
 }
