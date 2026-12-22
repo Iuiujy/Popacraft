@@ -176,6 +176,17 @@ class PopaSchemaTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO post_reports (id,post_id,reporter_id,reason,created_at) VALUES (?,?,?,?,?)", ("pr2", "p1", "bob", "spam", 4))
 
+    def test_soft_deleted_content_keeps_nonempty_body_constraints(self):
+        self.insert_social_account("alice")
+        self.insert_social_account("bob")
+        self.db.execute("INSERT INTO direct_conversations VALUES (?,?,?,?,?)", ("c1", "alice", "bob", 1, 1))
+        self.db.execute("INSERT INTO direct_messages (id,conversation_id,sender_id,body,created_at) VALUES (?,?,?,?,?)", ("m1", "c1", "alice", "hello", 1))
+        self.db.execute("UPDATE direct_messages SET body='[deleted]',deleted_at=2,edited_at=2 WHERE id='m1'")
+        self.db.execute("INSERT INTO social_posts (id,author_id,body,visibility,created_at) VALUES (?,?,?,?,?)", ("p1", "alice", "hello", "public", 1))
+        self.db.execute("UPDATE social_posts SET body='[deleted]',deleted_at=2,edited_at=2 WHERE id='p1'")
+        self.assertEqual(self.db.execute("SELECT body FROM direct_messages WHERE id='m1'").fetchone()[0], "[deleted]")
+        self.assertEqual(self.db.execute("SELECT body FROM social_posts WHERE id='p1'").fetchone()[0], "[deleted]")
+
     def test_moderation_appeal_is_unique_per_action_and_account(self):
         self.insert_social_account("alice")
         self.db.execute("INSERT INTO moderation_actions (id,moderator_id,subject_type,subject_id,action,reason,created_at) VALUES (?,?,?,?,?,?,?)", ("act1", "alice", "post", "post1", "delete", "policy", 1))
