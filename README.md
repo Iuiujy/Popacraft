@@ -4,18 +4,18 @@
 >
 > 口号：**目前最好的 Minecraft，没有夸张。**
 
-首期面向 Fabric，目标是把账号、社交、资源流转与服务器发现做成一个跨服务器的统一生态。
+首期面向 Fabric，目标是把账号、社交、服务器发现与服主外链资源指引做成一个跨服务器的统一生态。
 
 ## 首期目标
 - Minecraft **1.21.11 / Fabric**。
-- Popa：统一账号（Popae）、虚拟货币（Popas）、玩家资料与跨服资源服务。
+- Popa：统一账号、玩家资料、会话安全与服务器身份。Popas 奖励账本后续迭代。
 - Tapa：好友、私聊与社交动态。
 - Sipa：Web 门户。
-- Pepa：服务器发现、推广与快速加入。
+- Pepa：服务器发现与服主外链资源指引。
 - 未安装/未启用服务端组件时，客户端进入明确标注的受限模式。
 
 ## 仓库状态
-当前处于 **Step 1：产品边界、系统架构与工程基线**。此阶段先冻结协议边界和安全原则，不创建生产数据库、不启用付费资源，也不部署空壳服务。
+当前 **Step 3：Popa 核心 API** 已完成主要代码与 D1 schema，CI 通过。Worker/D1 Free 环境已创建并用于后续 Step 4 集成部署；PR #2 仍为 Draft、未合并。
 
 ## 计划
 见 [五步路线图](docs/ROADMAP.md)、[产品规格](docs/PRODUCT_SPEC.md) 与 [架构决策](docs/ARCHITECTURE.md)。
@@ -38,3 +38,10 @@
 
 ## License
 尚未决定。发布前需明确代码许可证、商标/品牌使用规则与第三方依赖许可。
+
+
+## 当前外部配置门槛
+- 邮件 outbox 已实现 AES-GCM 加密和 Resend 定时投递适配器；真实送达需 Resend API key 与已验证发件地址。
+- Microsoft / Xbox / Minecraft Java PKCE 账号关联代码已实现；启用需注册 Microsoft 公共客户端并配置 Client ID。
+- 不收集 Microsoft 密码，不存储第三方访问令牌。
+- 不使用 R2，不自动升级付费计划，不自动合并 PR。
