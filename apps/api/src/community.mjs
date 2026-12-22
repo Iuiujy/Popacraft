@@ -57,6 +57,7 @@ async function createFriendRequest(request,env,me) {
     ]);
     return reply({status:"accepted",message:"Incoming request accepted."});
   }
+  await env.DB.prepare("UPDATE friend_requests SET status='expired',updated_at=? WHERE sender_id=? AND recipient_id=? AND status='pending' AND expires_at<=?").bind(now,me.id,target.id,now).run();
   const id=crypto.randomUUID();
   try { await env.DB.prepare("INSERT INTO friend_requests (id,sender_id,recipient_id,status,created_at,updated_at,expires_at) VALUES (?,?,?,'pending',?,?,?)").bind(id,me.id,target.id,now,now,now+30*DAY).run(); }
   catch { return reply({error:"REQUEST_ALREADY_PENDING"},409); }
@@ -189,7 +190,7 @@ async function presenceHeartbeat(request,env,me) {
 }
 async function presenceFor(env,me,id) {
   const target=await env.DB.prepare("SELECT id FROM accounts WHERE id=?").bind(id).first();if(!target)return reply({error:"ACCOUNT_NOT_FOUND"},404);
-  const pref=await privacy(env,id),friend=await isFriend(env,me.id,id),canOnline=pref.online_visibility==="everyone"||(pref.online_visibility==="friends"&&friend),canLast=pref.last_seen_visibility==="everyone"||(pref.last_seen_visibility==="friends"&&friend);
+  const pref=await privacy(env,id),friend=await isFriend(env,me.id,id),canOnline=me.id===id||pref.online_visibility==="everyone"||(pref.online_visibility==="friends"&&friend),canLast=me.id===id||pref.last_seen_visibility==="everyone"||(pref.last_seen_visibility==="friends"&&friend);
   const row=await env.DB.prepare("SELECT status,last_seen_at,expires_at FROM account_presence WHERE account_id=?").bind(id).first(),online=!!(row&&row.expires_at>Date.now()&&row.status!=="offline");
   return reply({online:canOnline?online:false,lastSeenAt:canLast?(row?.last_seen_at??null):null});
 }
@@ -284,10 +285,50 @@ export async function handleCommunity(request,env,url) {
   if(method==="POST"&&path==="/v1/presence/heartbeat")return presenceHeartbeat(request,env,me);
   const presence=/^\/v1\/presence\/([0-9a-f-]{36})$/.exec(path);if(method==="GET"&&presence)return presenceFor(env,me,presence[1]);
   const profile=/^\/v1\/profiles\/([0-9a-f-]{36}|[A-Za-z0-9_]{3,16})$/.exec(path);if(method==="GET"&&profile)return publicProfile(env,me,profile[1]);
-  const settings=/^\/v1\/servers\/([0-9a-f-]{36})\/settings$/.exec(path);if(method==="PATCH"&&settings)return updateServerSettings(request,env,me,settings[1]);
+  const settings=/^\\/v1\\/servers\\/([0-9a-f-]{36})\\/settings$/.exec(path);if(method==="GET"&&settings){const row=await env.DB.prepare("SELECT id,name,directory_enabled,resources_enabled,rewards_enabled,join_broadcast_enabled,cover_url,website_url,qq_group,directory_description,server_address,game_version,loader,tags_json,region,listing_state FROM servers WHERE id=? AND owner_id=?").bind(settings[1],me.id).first();return row?reply({settings:row}):reply({error:"SERVER_NOT_FOUND"},404);}if(method==="PATCH"&&settings)return updateServerSettings(request,env,me,settings[1]);
   if(method==="GET"&&path==="/v1/me/server-favorites")return favorites(env,me);
   const fav=/^\/v1\/me\/server-favorites\/([0-9a-f-]{36})$/.exec(path);if(fav&&method==="POST")return favorites(env,me,fav[1]);if(fav&&method==="DELETE")return favorites(env,me,fav[1],true);
   const recentMatch=/^\/v1\/me\/recent-servers\/([0-9a-f-]{36})$/.exec(path);if(method==="POST"&&recentMatch)return recent(env,me,recentMatch[1]);
   const serverReport=/^\/v1\/servers\/([0-9a-f-]{36})\/report$/.exec(path);if(method==="POST"&&serverReport)return reportServer(request,env,me,serverReport[1]);
+  if(path==="/v1/moderation/server-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"servers"):reply({error:"FORBIDDEN"},403);
+  if(path==="/v1/moderation/message-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"messages"):reply({error:"FORBIDDEN"},403);
+  const serverModeration=/^\\/v1\\/moderation\\/server-reports\\/([0-9a-f-]{36})$/.exec(path);if(serverModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"server",serverModeration[1]):reply({error:"FORBIDDEN"},403);
+  const messageModeration=/^\\/v1\\/moderation\\/message-reports\\/([0-9a-f-]{36})$/.exec(path);if(messageModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"message",messageModeration[1]):reply({error:"FORBIDDEN"},403);
+async function isModerator(env,id) {
+  return !!(await env.DB.prepare("SELECT 1 AS yes FROM account_roles WHERE account_id=? AND role IN ('moderator','administrator') LIMIT 1").bind(id).first());
+}
+async function moderationQueue(env,type) {
+  if(type==="servers") {
+    const rows=await env.DB.prepare("SELECT r.id,r.server_id,r.reporter_id,r.reason,r.status,r.created_at,s.name,s.listing_state FROM server_reports r JOIN servers s ON s.id=r.server_id WHERE r.status IN ('open','reviewing') ORDER BY r.created_at ASC LIMIT 100").all();
+    return reply({reports:rows.results??[]});
+  }
+  const rows=await env.DB.prepare("SELECT r.id,r.message_id,r.reporter_id,r.reason,r.status,r.created_at,m.conversation_id,m.sender_id,m.body FROM message_reports r JOIN direct_messages m ON m.id=r.message_id WHERE r.status IN ('open','reviewing') ORDER BY r.created_at ASC LIMIT 100").all();
+  return reply({reports:rows.results??[]});
+}
+async function moderate(request,env,me,type,id) {
+  const p=await body(request);if(p.error)return reply({error:"INVALID_REQUEST",message:p.error},400);
+  const action=String(p.value.action??""),reason=typeof p.value.reason==="string"?p.value.reason.trim():"";
+  if(reason.length<3||reason.length>500)return reply({error:"INVALID_MODERATION_REASON"},400);
+  const now=Date.now();
+  if(type==="server") {
+    const report=await env.DB.prepare("SELECT id,server_id FROM server_reports WHERE id=?").bind(id).first();if(!report)return reply({error:"REPORT_NOT_FOUND"},404);
+    if(!["review","suspend","restore","dismiss"].includes(action))return reply({error:"INVALID_ACTION"},400);
+    const state=action==="suspend"?"suspended":action==="restore"?"published":null;
+    const statements=[
+      env.DB.prepare("UPDATE server_reports SET status=?,resolved_at=? WHERE id=?").bind(action==="dismiss"?"dismissed":action==="review"?"reviewing":"actioned",action==="review"?null:now,id),
+      env.DB.prepare("INSERT INTO moderation_actions (id,moderator_id,subject_type,subject_id,action,reason,created_at) VALUES (?,?,'server',?,?,?,?)").bind(crypto.randomUUID(),me.id,report.server_id,action,reason,now)
+    ];
+    if(state)statements.push(env.DB.prepare("UPDATE servers SET listing_state=?,updated_at=? WHERE id=? AND directory_enabled=1").bind(state,now,report.server_id));
+    await env.DB.batch(statements);return reply({moderated:true});
+  }
+  const report=await env.DB.prepare("SELECT id,message_id FROM message_reports WHERE id=?").bind(id).first();if(!report)return reply({error:"REPORT_NOT_FOUND"},404);
+  if(!["review","delete","dismiss"].includes(action))return reply({error:"INVALID_ACTION"},400);
+  const statements=[
+    env.DB.prepare("UPDATE message_reports SET status=?,resolved_at=? WHERE id=?").bind(action==="dismiss"?"dismissed":action==="review"?"reviewing":"actioned",action==="review"?null:now,id),
+    env.DB.prepare("INSERT INTO moderation_actions (id,moderator_id,subject_type,subject_id,action,reason,created_at) VALUES (?,?,'message',?,?,?,?)").bind(crypto.randomUUID(),me.id,report.message_id,action,reason,now)
+  ];
+  if(action==="delete")statements.push(env.DB.prepare("UPDATE direct_messages SET body='',deleted_at=?,edited_at=? WHERE id=? AND deleted_at IS NULL").bind(now,now,report.message_id));
+  await env.DB.batch(statements);return reply({moderated:true});
+}
   return null;
 }
