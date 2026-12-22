@@ -20,6 +20,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test Popa API
+        run: |
+          node --check apps/api/src/index.mjs
+          node --test apps/api/test/*.test.mjs
+      - name: Test D1 migration schema
+        run: python3 -m unittest apps/api/test/schema_test.py
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:

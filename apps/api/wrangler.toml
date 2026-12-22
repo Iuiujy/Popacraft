@@ -1,0 +1,20 @@
+name = "popacraft-api"
+main = "src/index.mjs"
+compatibility_date = "2026-12-22"
+workers_dev = true
+
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "popacraft-prod"
+database_id = "1c401f23-5554-4b11-b359-a4ebb77c9e28"
+migrations_dir = "migrations"
+
+[vars]
+PUBLIC_APP_URL = "https://popacraft-api.2196525070.workers.dev"
+MICROSOFT_REDIRECT_URI = "https://popacraft-api.2196525070.workers.dev/v1/auth/microsoft/callback"
+
+[triggers]
+crons = ["*/5 * * * *"]
