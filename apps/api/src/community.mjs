@@ -129,7 +129,7 @@ async function directConversation(request,env,me) {
   return reply({conversationId:conv.id,createdAt:now},201);
 }
 async function conversations(env,me) {
-  const rows=await env.DB.prepare("SELECT c.id,c.updated_at,other.id AS other_id,other.username AS other_username,other.display_name AS other_display_name,(SELECT CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '[deleted]' END FROM direct_messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS last_message,(SELECT m.created_at FROM direct_messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS last_message_at,(SELECT COUNT(*) FROM direct_messages m WHERE m.conversation_id=c.id AND m.sender_id<>? AND m.deleted_at IS NULL AND m.created_at>COALESCE(cm.last_read_at,0)) AS unread_count FROM conversation_members cm JOIN direct_conversations c ON c.id=cm.conversation_id JOIN accounts other ON other.id=CASE WHEN c.account_low=? THEN c.account_high ELSE c.account_low END WHERE cm.account_id=? ORDER BY COALESCE(last_message_at,c.updated_at) DESC LIMIT 100").bind(me.id,me.id,me.id).all();
+  const rows=await env.DB.prepare("SELECT c.id,c.updated_at,other.id AS other_id,other.username AS other_username,other.display_name AS other_display_name,(SELECT CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '[deleted]' END FROM direct_messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS last_message,(SELECT m.created_at FROM direct_messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS last_message_at,(SELECT COUNT(*) FROM direct_messages m WHERE m.conversation_id=c.id AND m.sender_id<>? AND m.deleted_at IS NULL AND m.created_at>COALESCE(cm.last_read_at,0)) AS unread_count FROM conversation_members cm JOIN direct_conversations c ON c.id=cm.conversation_id JOIN accounts other ON other.id=CASE WHEN c.account_low=? THEN c.account_high ELSE c.account_low END WHERE cm.account_id=? AND NOT EXISTS (SELECT 1 FROM account_blocks b WHERE (b.blocker_id=? AND b.blocked_id=other.id) OR (b.blocker_id=other.id AND b.blocked_id=?)) ORDER BY COALESCE(last_message_at,c.updated_at) DESC LIMIT 100").bind(me.id,me.id,me.id,me.id,me.id).all();
   return reply({conversations:rows.results??[]});
 }
 async function conversationAccess(env,id,accountId) {
@@ -190,7 +190,7 @@ async function presenceHeartbeat(request,env,me) {
 }
 async function presenceFor(env,me,id) {
   const target=await env.DB.prepare("SELECT id FROM accounts WHERE id=?").bind(id).first();if(!target)return reply({error:"ACCOUNT_NOT_FOUND"},404);
-  const pref=await privacy(env,id),friend=await isFriend(env,me.id,id),canOnline=me.id===id||pref.online_visibility==="everyone"||(pref.online_visibility==="friends"&&friend),canLast=me.id===id||pref.last_seen_visibility==="everyone"||(pref.last_seen_visibility==="friends"&&friend);
+  if(me.id!==id&&await isBlocked(env,me.id,id))return reply({error:"INTERACTION_BLOCKED"},403);const pref=await privacy(env,id),friend=await isFriend(env,me.id,id),canOnline=me.id===id||pref.online_visibility==="everyone"||(pref.online_visibility==="friends"&&friend),canLast=me.id===id||pref.last_seen_visibility==="everyone"||(pref.last_seen_visibility==="friends"&&friend);
   const row=await env.DB.prepare("SELECT status,last_seen_at,expires_at FROM account_presence WHERE account_id=?").bind(id).first(),online=!!(row&&row.expires_at>Date.now()&&row.status!=="offline");
   return reply({online:canOnline?online:false,lastSeenAt:canLast?(row?.last_seen_at??null):null});
 }
@@ -207,7 +207,7 @@ function validHttps(value) {
 }
 async function listServers(request,env) {
   const u=new URL(request.url),limit=Math.min(50,Math.max(1,Number.parseInt(u.searchParams.get("limit")??"20",10)||20)),offset=Math.max(0,Number.parseInt(u.searchParams.get("offset")??"0",10)||0);
-  const q=(u.searchParams.get("q")??"").trim().slice(0,80),version=(u.searchParams.get("version")??"").trim().slice(0,40),loader=(u.searchParams.get("loader")??"").trim().slice(0,20),region=(u.searchParams.get("region")??"").trim().slice(0,40),tag=(u.searchParams.get("tag")??"").trim().slice(0,24);
+  const q=(u.searchParams.get("q")??"").trim().slice(0,80),version=(u.searchParams.get("version")??"").trim().slice(0,40),loader=(u.searchParams.get("loader")??"").trim().toLowerCase().slice(0,20),region=(u.searchParams.get("region")??"").trim().slice(0,40),tag=(u.searchParams.get("tag")??"").trim().toLowerCase().slice(0,24);
   const rows=await env.DB.prepare("SELECT id,name,directory_description,server_address,game_version,loader,tags_json,region,cover_url,website_url,qq_group,resources_enabled FROM servers WHERE status='active' AND directory_enabled=1 AND listing_state='published' AND (?='' OR name LIKE '%'||?||'%' OR directory_description LIKE '%'||?||'%') AND (?='' OR game_version=?) AND (?='' OR loader=?) AND (?='' OR region=?) AND (?='' OR instr(tags_json,'\"'||?||'\"')>0) ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?").bind(q,q,q,version,version,loader,loader,region,region,tag,tag,limit,offset).all();
   return reply({servers:rows.results??[],limit,offset,filters:{q,version,loader,region,tag}});
 }
