@@ -58,6 +58,9 @@ The first Popa backend slice is a Cloudflare Worker-compatible module backed by 
 | POST | /v1/servers/:id/report | Report a published server; three open reports automatically move it to review |
 | GET | /v1/moderation/*-reports | Moderator-only report queues |
 | PATCH | /v1/moderation/*-reports/:id | Moderator review, dismissal, takedown, or message/post removal |
+| POST | /v1/moderation-appeals | Appeal a moderation action affecting the current account or owned content |
+| GET | /v1/moderation/appeals | Moderator-only appeal queue |
+| PATCH | /v1/moderation/appeals/:id | Moderator review/accept/reject of an appeal |
 
 ### Social and discovery invariants
 - Blocks are checked in both directions for friend requests, conversations, and message access. Blocking removes an existing friendship and cancels pending requests.
@@ -66,7 +69,7 @@ The first Popa backend slice is a Cloudflare Worker-compatible module backed by 
 - Tapa feed posts are text-only. No image, avatar, attachment, or file upload exists.
 - Public server listings require a server claimed through the server-side component, owner-enabled directory visibility, and a published listing state.
 - Server covers and downloads are external HTTPS links; Popacraft does not fetch, proxy, cache, scan, or host those files.
-- Moderation roles are granted only through a controlled D1 administrative operation; there is no public role-grant API. Every moderation decision is written to moderation_actions.
+- Moderation roles are granted only through a controlled D1 administrative operation; there is no public role-grant API. Every moderation decision is written to moderation_actions. A successful appeal of a server suspension can restore the listing; deleted message/post bodies are not recoverable after removal, so appeals are review records rather than a content-restoration promise.
 
 ## Security properties
 
