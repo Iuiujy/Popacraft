@@ -21,13 +21,13 @@ class PopaSchemaTests(unittest.TestCase):
         self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits","server_resource_links"}.issubset(names))
 
     def test_username_is_case_insensitive_unique(self):
-        self.db.execute("INSERT INTO accounts VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",0,1,1))
+        self.db.execute("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",0,1,1))
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO accounts VALUES (?,?,?,?,?,?,?)", ("a2","b@example.com","playerone","hash",0,1,1))
 
     def test_foreign_keys_prevent_orphan_sessions(self):
         with self.assertRaises(sqlite3.IntegrityError):
-            self.db.execute("INSERT INTO auth_sessions VALUES (?,?,?,?)", ("token-hash","missing-account",1,2))
+            self.db.execute("INSERT INTO auth_sessions (token_hash,account_id,created_at,expires_at) VALUES (?,?,?,?)", ("token-hash","missing-account",1,2))
 
     def test_profile_and_server_directory_defaults(self):
         self.db.execute("INSERT INTO accounts (id,email,username,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?)",
