@@ -172,11 +172,59 @@ async function login(request, env) {
   const account = await env.DB.prepare("SELECT id,password_hash,email_verified FROM accounts WHERE email=?").bind(email).first();
   if (!account || !(await verifyPassword(password, account.password_hash))) return json({ error: "INVALID_CREDENTIALS" }, 401);
   if (account.email_verified !== 1) return json({ error: "EMAIL_NOT_VERIFIED", message: "Verify your email before signing in." }, 403);
-  const token = randomToken(), now = Date.now(), expires = now + SESSION_TTL_MS;
-  await env.DB.prepare("INSERT INTO auth_sessions (token_hash,account_id,created_at,expires_at) VALUES (?,?,?,?)")
-    .bind(await sha256Hex(token), account.id, now, expires).run();
-  return json({ token, tokenType: "Bearer", expiresAt: expires });
+  const token = randomToken(), sessionId = crypto.randomUUID(), now = Date.now(), expires = now + SESSION_TTL_MS;
+  await env.DB.prepare("INSERT INTO auth_sessions (session_id,token_hash,account_id,created_at,expires_at) VALUES (?,?,?,?,?)")
+    .bind(sessionId, await sha256Hex(token), account.id, now, expires).run();
+  return json({ token, tokenType: "Bearer", sessionId, expiresAt: expires });
 }
+
+async function getProfile(request, env) {
+  const account = await requireAccount(request, env);
+  if (!account) return json({ error: "UNAUTHORIZED" }, 401);
+  const row = await env.DB.prepare("SELECT id,username,display_name,bio,email_verified,created_at,updated_at FROM accounts WHERE id=?")
+    .bind(account.id).first();
+  return json({ profile: { id: row.id, username: row.username, displayName: row.display_name ?? row.username,
+    bio: row.bio ?? "", emailVerified: row.email_verified === 1, createdAt: row.created_at,
+    updatedAt: row.updated_at, avatar: { source: "minecraft-skin", editableUpload: false } } });
+}
+async function updateProfile(request, env) {
+  const account = await requireAccount(request, env);
+  if (!account) return json({ error: "UNAUTHORIZED" }, 401);
+  const parsed = await readJson(request);
+  if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
+  const name = parsed.value.displayName == null ? null : String(parsed.value.displayName).trim();
+  const bio = parsed.value.bio == null ? null : String(parsed.value.bio).trim();
+  if (name !== null && (!name || name.length > 32 || /[\u0000-\u001f]/.test(name))) return json({ error: "INVALID_DISPLAY_NAME" }, 400);
+  if (bio !== null && bio.length > 240) return json({ error: "BIO_TOO_LONG" }, 400);
+  if (name === null && bio === null) return json({ error: "NO_PROFILE_FIELDS" }, 400);
+  await env.DB.prepare("UPDATE accounts SET display_name=COALESCE(?,display_name),bio=COALESCE(?,bio),updated_at=? WHERE id=?")
+    .bind(name,bio,Date.now(),account.id).run();
+  return getProfile(request,env);
+}
+async function listSessions(request, env) {
+  const account = await requireAccount(request, env);
+  if (!account) return json({ error: "UNAUTHORIZED" }, 401);
+  const current = await sha256Hex(bearerToken(request));
+  const rows = await env.DB.prepare("SELECT session_id,token_hash,created_at,expires_at FROM auth_sessions WHERE account_id=? AND expires_at>? ORDER BY created_at DESC LIMIT 50")
+    .bind(account.id,Date.now()).all();
+  return json({ sessions: (rows.results ?? []).map(s => ({ id:s.session_id, createdAt:s.created_at, expiresAt:s.expires_at, current:s.token_hash===current })) });
+}
+async function revokeOtherSessions(request, env) {
+  const account = await requireAccount(request, env);
+  if (!account) return json({ error: "UNAUTHORIZED" }, 401);
+  const current = await sha256Hex(bearerToken(request));
+  const result = await env.DB.prepare("DELETE FROM auth_sessions WHERE account_id=? AND token_hash<>?")
+    .bind(account.id,current).run();
+  return json({ revoked: result.meta?.changes ?? 0 });
+}
+async function revokeSessionById(request, env, sessionId) {
+  const account = await requireAccount(request, env);
+  if (!account) return json({ error: "UNAUTHORIZED" }, 401);
+  const result = await env.DB.prepare("DELETE FROM auth_sessions WHERE session_id=? AND account_id=?")
+    .bind(sessionId,account.id).run();
+  return result.meta?.changes ? new Response(null,{status:204,headers:{"cache-control":"no-store"}}) : json({error:"SESSION_NOT_FOUND"},404);
+}
+
 async function logout(request, env) {
   const token = bearerToken(request);
   if (token) await env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash=?").bind(await sha256Hex(token)).run();
@@ -258,11 +306,17 @@ async function handle(request, env) {
   if (!env.DB) return json({ error: "SERVICE_UNAVAILABLE" }, 503);
   const route = request.method + " " + url.pathname;
   let response;
-  switch (route) {
+  const sessionMatch = /^\/v1\/me\/sessions\/([0-9a-f-]{36})$/i.exec(url.pathname);
+  if (sessionMatch && request.method === "DELETE") response = await revokeSessionById(request,env,sessionMatch[1]);
+  else switch (route) {
     case "POST /v1/auth/register": response = await register(request, env); break;
     case "POST /v1/auth/verify-email": response = await verifyEmail(request, env); break;
     case "POST /v1/auth/login": response = await login(request, env); break;
     case "POST /v1/auth/logout": response = await logout(request, env); break;
+    case "GET /v1/me/profile": response = await getProfile(request,env); break;
+    case "PATCH /v1/me/profile": response = await updateProfile(request,env); break;
+    case "GET /v1/me/sessions": response = await listSessions(request,env); break;
+    case "POST /v1/me/sessions/revoke-others": response = await revokeOtherSessions(request,env); break;
     case "GET /v1/me": {
       const a = await requireAccount(request, env);
       response = a ? json({ id: a.id, email: a.email, username: a.username, emailVerified: a.email_verified === 1, createdAt: a.created_at }) : json({ error: "UNAUTHORIZED" }, 401);
