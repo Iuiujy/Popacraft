@@ -293,7 +293,7 @@ export async function handleCommunity(request,env,url) {
   if(method==="GET"&&(path==="/"||path==="/portal"))return null;
   if(method==="GET"&&path==="/v1/servers")return listServers(request,env);
   const detail=/^\/v1\/servers\/([0-9a-f-]{36})$/.exec(path);if(method==="GET"&&detail)return serverDetail(env,detail[1]);
-  const needsAuth=path.startsWith("/v1/me/")||path.startsWith("/v1/friends")||path.startsWith("/v1/blocks")||path.startsWith("/v1/conversations")||path.startsWith("/v1/messages")||path.startsWith("/v1/feed")||path.startsWith("/v1/posts")||path.startsWith("/v1/presence")||path.startsWith("/v1/moderation")||path.startsWith("/v1/moderation-appeals")||(path.startsWith("/v1/servers/")&&(method==="PATCH"||path.endsWith("/report")&&method==="POST"));
+  const needsAuth=path.startsWith("/v1/me/")||path.startsWith("/v1/friends")||path.startsWith("/v1/blocks")||path.startsWith("/v1/conversations")||path.startsWith("/v1/messages")||path.startsWith("/v1/feed")||path.startsWith("/v1/posts")||path.startsWith("/v1/presence")||path.startsWith("/v1/moderation")||path.startsWith("/v1/moderation-appeals")||(path.startsWith("/v1/servers/")&&(path.endsWith("/settings")&&(method==="GET"||method==="PATCH")||path.endsWith("/report")&&method==="POST"));
   const me=token(request)?await account(request,env):null;
   if(needsAuth&&!me)return reply({error:"UNAUTHORIZED"},401);
   if(method==="GET"&&path==="/v1/me/privacy")return reply({privacy:await privacy(env,me.id)});
