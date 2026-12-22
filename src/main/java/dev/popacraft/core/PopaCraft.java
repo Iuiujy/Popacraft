@@ -7,10 +7,10 @@ import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.command.argument.StringArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.command.CommandManager;
-import net.minecraft.server.command.ServerCommandSource;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,24 +47,24 @@ public final class PopaCraft implements ModInitializer {
                         new PopaPayloads.Status(PopaPayloads.PROTOCOL_VERSION, PopaPayloads.CAPABILITY_SERVER_COMPONENT)));
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
-                dispatcher.register(CommandManager.literal("popacraft")
+                dispatcher.register(Commands.literal("popacraft")
                         .then(CommandManager.literal("claim")
-                                .then(CommandManager.argument("code", StringArgumentType.word())
+                                .then(Commands.argument("code", StringArgumentType.word())
                                         .executes(context -> {
-                                            ServerCommandSource source = context.getSource();
+                                            CommandSourceStack source = context.getSource();
                                             if (source.getEntity() != null) {
-                                                source.sendError(Component.literal("Run this one-time claim command from the server console."));
+                                                source.sendFailure(Component.literal("Run this one-time claim command from the server console."));
                                                 return 0;
                                             }
                                             String claimCode = StringArgumentType.getString(context, "code");
-                                            source.sendFeedback(() -> Component.literal("Redeeming Popacraft server claim…"), false);
+                                            source.sendSuccess(() -> Component.literal("Redeeming Popacraft server claim…"), false);
                                             redeemClaim(claimCode, source.getServer(), source);
                                             return 1;
                                         })))));
         LOGGER.info("Popacraft core initialized (protocol {}).", PopaPayloads.PROTOCOL_VERSION);
     }
 
-    private static void redeemClaim(String claimCode, MinecraftServer server, ServerCommandSource source) {
+    private static void redeemClaim(String claimCode, MinecraftServer server, CommandSourceStack source) {
         JsonObject body = new JsonObject();
         body.addProperty("claimCode", claimCode);
         HttpRequest request = HttpRequest.newBuilder(URI.create(API_BASE + "/v1/servers/claims/complete"))
