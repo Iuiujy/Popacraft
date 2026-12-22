@@ -136,3 +136,14 @@ Microsoft account linking still requires registering an OAuth application and ve
 - D1 and Workers are configured without R2 or other object storage.
 - The Worker returns SERVICE_BUSY with Retry-After for recognized D1 quota/busy failures and does not auto-upgrade or retry in a quota-amplifying loop.
 - Workers Free daily request limits and D1 read/write/storage quotas still apply. The UI displays service-busy errors; no paid-plan upgrade is triggered.
+
+
+## Initial moderator bootstrap
+There is deliberately no public role-grant endpoint. After the owner has registered and verified a Popa account, grant the first administrator through an authenticated Cloudflare D1 administrative SQL operation, substituting the verified account ID and a current Unix-millisecond timestamp:
+
+```sql
+INSERT INTO account_roles (account_id, role, created_at)
+VALUES ('<verified-account-id>', 'administrator', <unix-ms-now>);
+```
+
+Do not grant moderator roles based on a username supplied by a client. Record the operator and reason in the project operations log. Remove the role with a separate reviewed D1 operation if access must be revoked.
