@@ -76,3 +76,19 @@ test("Tapa privacy endpoints require a valid account session", async () => {
   assert.equal(response.status, 401);
   assert.equal((await response.json()).error, "UNAUTHORIZED");
 });
+
+test("Tapa feed and post mutations require authentication", async () => {
+  const DB = { prepare() { return { bind() { return this; }, async first() { return null; } }; } };
+  const feed = await worker.fetch(new Request("https://api.popacraft.example/v1/feed"), { ...env, DB });
+  const post = await worker.fetch(new Request("https://api.popacraft.example/v1/posts", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ body: "hello" })
+  }), { ...env, DB });
+  assert.equal(feed.status, 401);
+  assert.equal(post.status, 401);
+});
+
+test("private server settings require owner authentication", async () => {
+  const DB = { prepare() { return { bind() { return this; }, async first() { return null; } }; } };
+  const response = await worker.fetch(new Request("https://api.popacraft.example/v1/servers/123e4567-e89b-42d3-a456-426614174000/settings"), { ...env, DB });
+  assert.equal(response.status, 401);
+});
