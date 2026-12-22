@@ -247,7 +247,14 @@ async function handle(request, env) {
     return headers["access-control-allow-origin"] ? new Response(null, { status: 204, headers }) : new Response(null, { status: 403 });
   }
   const url = new URL(request.url);
-  if (request.method === "GET" && url.pathname === "/health") return json({ status: "ok", service: "popacraft-api", apiVersion: 1 });
+  if (request.method === "GET" && url.pathname === "/health") {
+    const response = json({ status: "ok", service: "popacraft-api", apiVersion: 1 });
+    const headers = corsHeaders(request, env);
+    if (!headers["access-control-allow-origin"]) return response;
+    const merged = new Headers(response.headers);
+    for (const [key, value] of Object.entries(headers)) merged.set(key, value);
+    return new Response(response.body, { status: response.status, headers: merged });
+  }
   if (!env.DB) return json({ error: "SERVICE_UNAVAILABLE" }, 503);
   const route = request.method + " " + url.pathname;
   let response;
