@@ -57,7 +57,7 @@ async function microsoftStart(request,env){
     .bind(await hash(state),account.id,verifier,now,now+10*60*1000).run();
   const url=new URL("https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize");
   url.search=new URLSearchParams({client_id:env.MICROSOFT_CLIENT_ID,response_type:"code",redirect_uri:env.MICROSOFT_REDIRECT_URI,response_mode:"query",scope:"XboxLive.signin offline_access",state,code_challenge:challenge,code_challenge_method:"S256"}).toString();
-  return Response.redirect(url.toString(),302);
+  return request.method==="POST"?json({authorizationUrl:url.toString()}):Response.redirect(url.toString(),302);
 }
 async function microsoftCallback(request,env){
   const u=new URL(request.url),state=u.searchParams.get("state"),code=u.searchParams.get("code");
@@ -87,7 +87,7 @@ async function microsoftCallback(request,env){
 }
 export async function handleIntegrations(request,env,url){
   const path=url.pathname,method=request.method;
-  if(method==="GET"&&path==="/v1/auth/microsoft/start")return microsoftStart(request,env);
+  if((method==="GET"||method==="POST")&&path==="/v1/auth/microsoft/start")return microsoftStart(request,env);
   if(method==="GET"&&path==="/v1/auth/microsoft/callback")return microsoftCallback(request,env);
   if(path==="/v1/me/identities"&&method==="GET"){
     const me=await currentAccount(request,env);if(!me)return json({error:"UNAUTHORIZED"},401);
