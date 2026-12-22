@@ -23,10 +23,15 @@ The first Popa backend slice is a Cloudflare Worker-compatible module backed by 
 - Session, verification, server-claim, and server-credential tokens are stored as SHA-256 digests.
 - Verification tokens expire after 15 minutes; server enrollment claims expire after 10 minutes.
 - Server claim redemption uses a conditional update and inserts in one D1 batch to prevent replay.
-- API responses are marked no-store; password hashes are never returned.\n- Registration, login, email verification, and server enrollment endpoints use D1-backed per-IP request windows (5 registration attempts or 10 attempts for the other protected actions per 15 minutes). The limiter trusts only Cloudflare's `CF-Connecting-IP`; missing IPs share a conservative bucket. This is a baseline throttle, not a substitute for edge abuse controls.
+- API responses are marked no-store; password hashes are never returned.
+- Registration, login, email verification, and server enrollment endpoints use D1-backed per-IP request windows (5 registration attempts or 10 attempts for the other protected actions per 15 minutes). The limiter trusts only Cloudflare's `CF-Connecting-IP`; missing IPs share a conservative bucket. This is a baseline throttle, not a substitute for edge abuse controls.
 - The email outbox temporarily holds the one-time verification token for a future mail-delivery worker. It is internal data and must never be exposed through an API route; rows expire with the token.
 
-## Request throttling\n\nMigration `0002_api_rate_limits.sql` adds the persistent rate-limit buckets. Buckets are keyed by a one-way digest of the endpoint and Cloudflare-provided client IP; raw IP addresses are not stored. Expired buckets for active keys are reset on their next request. A scheduled cleanup policy should be added before high-volume public launch to bound stale-key storage.\n\n## Email delivery boundary
+## Request throttling
+
+Migration `0002_api_rate_limits.sql` adds the persistent rate-limit buckets. Buckets are keyed by a one-way digest of the endpoint and Cloudflare-provided client IP; raw IP addresses are not stored. Expired buckets for active keys are reset on their next request. A scheduled cleanup policy should be added before high-volume public launch to bound stale-key storage.
+
+## Email delivery boundary
 
 No email vendor or paid email service is configured. Registration creates an internal outbox item, but a delivery adapter must be added before a deployed service can send verification messages. Do not expose the token in production responses as a workaround.
 
