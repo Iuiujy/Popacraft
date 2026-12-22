@@ -420,7 +420,10 @@ export default {
   async fetch(request, env) {
     try { return await handle(request, env); }
     catch (error) {
-      console.error(JSON.stringify({ event: "request_failed", name: error instanceof Error ? error.name : "UnknownError" }));
+      const message = error instanceof Error ? error.message : "";
+      const quotaOrBusy = /quota|limit exceeded|too many rows|database is busy|SQLITE_BUSY/i.test(message);
+      console.error(JSON.stringify({ event: "request_failed", name: error instanceof Error ? error.name : "UnknownError", category: quotaOrBusy ? "capacity" : "internal" }));
+      if (quotaOrBusy) return json({ error: "SERVICE_BUSY", message: "服务器繁忙，请稍后重试；不会自动升级或产生额外费用。" }, 503, { "retry-after": "60" });
       return json({ error: "INTERNAL_ERROR" }, 500);
     }
   },
