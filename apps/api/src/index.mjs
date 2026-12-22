@@ -156,8 +156,8 @@ async function verifyEmail(request, env) {
   const result = await env.DB.batch([
     env.DB.prepare("UPDATE accounts SET email_verified=1,updated_at=? WHERE id=(SELECT account_id FROM email_verification_tokens WHERE token_hash=? AND expires_at>?)")
       .bind(now, hash, now),
+    env.DB.prepare("DELETE FROM email_outbox WHERE account_id=(SELECT account_id FROM email_verification_tokens WHERE token_hash=? AND expires_at>?) AND template='verify_email'").bind(hash, now),
     env.DB.prepare("DELETE FROM email_verification_tokens WHERE token_hash=? AND expires_at>?").bind(hash, now),
-    env.DB.prepare("DELETE FROM email_outbox WHERE account_id=(SELECT account_id FROM email_verification_tokens WHERE token_hash=?) AND template='verify_email'").bind(hash),
   ]);
   if (!result?.[0]?.meta?.changes || !result?.[1]?.meta?.changes) return json({ error: "INVALID_OR_EXPIRED_TOKEN" }, 400);
   return json({ status: "verified", message: "Email address verified. You can now sign in." });
