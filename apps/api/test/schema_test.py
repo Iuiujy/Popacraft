@@ -18,25 +18,46 @@ class PopaSchemaTests(unittest.TestCase):
     def test_expected_tables_exist(self):
         rows = self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         names = {row[0] for row in rows}
-        self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits"}.issubset(names))
+        self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits","server_resource_links"}.issubset(names))
 
     def test_username_is_case_insensitive_unique(self):
-        self.db.execute("INSERT INTO accounts VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",0,1,1))
+        self.db.execute("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",0,1,1))
         with self.assertRaises(sqlite3.IntegrityError):
-            self.db.execute("INSERT INTO accounts VALUES (?,?,?,?,?,?,?)", ("a2","b@example.com","playerone","hash",0,1,1))
+            self.db.execute("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", ("a2","b@example.com","playerone","hash",0,1,1))
 
     def test_foreign_keys_prevent_orphan_sessions(self):
         with self.assertRaises(sqlite3.IntegrityError):
-            self.db.execute("INSERT INTO auth_sessions VALUES (?,?,?,?)", ("token-hash","missing-account",1,2))
+            self.db.execute("INSERT INTO auth_sessions (token_hash,account_id,created_at,expires_at) VALUES (?,?,?,?)", ("token-hash","missing-account",1,2))
 
-    def insert_account(self, account_id):
+    def test_profile_and_server_directory_defaults(self):
+        self.db.execute("INSERT INTO accounts (id,email,username,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                        ("a1","a@example.com","PlayerOne","hash",1,1))
+        self.db.execute("INSERT INTO servers (id,owner_id,name,created_at,updated_at) VALUES (?,?,?,?,?)",
+                        ("s1","a1","Example",1,1))
+        self.assertEqual(self.db.execute("SELECT bio,display_name FROM accounts WHERE id='a1'").fetchone(), ("", None))
+        self.assertEqual(self.db.execute("SELECT directory_enabled,resources_enabled,rewards_enabled,join_broadcast_enabled FROM servers WHERE id='s1'").fetchone(), (0,0,0,0))
+
+    def test_resource_link_constraints(self):
+        self.db.execute("INSERT INTO accounts (id,email,username,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                        ("a1","a@example.com","PlayerOne","hash",1,1))
+        self.db.execute("INSERT INTO servers (id,owner_id,name,created_at,updated_at) VALUES (?,?,?,?,?)",
+                        ("s1","a1","Example",1,1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO server_resource_links (id,server_id,kind,title,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                            ("r1","s1","resource","No URL",1,1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO server_resource_links (id,server_id,kind,title,resource_url,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+                            ("r2","s1","invalid","Bad kind","https://example.com",1,1))
+
+
+    def insert_social_account(self, account_id):
         self.db.execute(
-            "INSERT INTO accounts VALUES (?,?,?,?,?,?,?)",
-            (account_id, f"{account_id}@example.com", account_id, "hash", 1, 1, 1),
+            "INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,1,1,1)",
+            (account_id, f"{account_id}@example.com", account_id, "hash"),
         )
 
     def test_social_privacy_defaults_and_constraints(self):
-        self.insert_account("alice")
+        self.insert_social_account("alice")
         self.db.execute("INSERT INTO account_privacy (account_id,updated_at) VALUES (?,?)", ("alice", 1))
         row = self.db.execute(
             "SELECT profile_visibility,online_visibility,last_seen_visibility,friend_request_policy,message_policy FROM account_privacy WHERE account_id=?",
@@ -47,8 +68,8 @@ class PopaSchemaTests(unittest.TestCase):
             self.db.execute("UPDATE account_privacy SET message_policy='anyone' WHERE account_id='alice'")
 
     def test_friendships_are_canonical_and_non_reflexive(self):
-        self.insert_account("alice")
-        self.insert_account("bob")
+        self.insert_social_account("alice")
+        self.insert_social_account("bob")
         self.db.execute("INSERT INTO friendships VALUES (?,?,?)", ("alice", "bob", 1))
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO friendships VALUES (?,?,?)", ("bob", "alice", 2))
@@ -56,8 +77,8 @@ class PopaSchemaTests(unittest.TestCase):
             self.db.execute("INSERT INTO friendships VALUES (?,?,?)", ("alice", "alice", 3))
 
     def test_blocks_are_directional_and_non_reflexive(self):
-        self.insert_account("alice")
-        self.insert_account("bob")
+        self.insert_social_account("alice")
+        self.insert_social_account("bob")
         self.db.execute("INSERT INTO account_blocks VALUES (?,?,?)", ("alice", "bob", 1))
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO account_blocks VALUES (?,?,?)", ("alice", "bob", 2))
@@ -65,15 +86,15 @@ class PopaSchemaTests(unittest.TestCase):
             self.db.execute("INSERT INTO account_blocks VALUES (?,?,?)", ("alice", "alice", 3))
 
     def test_direct_conversation_has_one_canonical_pair(self):
-        self.insert_account("alice")
-        self.insert_account("bob")
+        self.insert_social_account("alice")
+        self.insert_social_account("bob")
         self.db.execute("INSERT INTO direct_conversations VALUES (?,?,?,?,?)", ("c1", "alice", "bob", 1, 1))
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO direct_conversations VALUES (?,?,?,?,?)", ("c2", "bob", "alice", 2, 2))
 
     def test_messages_require_bounded_nonempty_body(self):
-        self.insert_account("alice")
-        self.insert_account("bob")
+        self.insert_social_account("alice")
+        self.insert_social_account("bob")
         self.db.execute("INSERT INTO direct_conversations VALUES (?,?,?,?,?)", ("c1", "alice", "bob", 1, 1))
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO direct_messages VALUES (?,?,?,?,?,?,?)", ("m1", "c1", "alice", "", 1, None, None))
@@ -81,8 +102,8 @@ class PopaSchemaTests(unittest.TestCase):
             self.db.execute("INSERT INTO direct_messages VALUES (?,?,?,?,?,?,?)", ("m2", "c1", "alice", "x" * 2001, 1, None, None))
 
     def test_message_reports_are_unique_per_reporter(self):
-        self.insert_account("alice")
-        self.insert_account("bob")
+        self.insert_social_account("alice")
+        self.insert_social_account("bob")
         self.db.execute("INSERT INTO direct_conversations VALUES (?,?,?,?,?)", ("c1", "alice", "bob", 1, 1))
         self.db.execute("INSERT INTO direct_messages VALUES (?,?,?,?,?,?,?)", ("m1", "c1", "alice", "hello", 1, None, None))
         self.db.execute("INSERT INTO message_reports (id,message_id,reporter_id,reason,created_at) VALUES (?,?,?,?,?)", ("r1", "m1", "bob", "spam", 2))
@@ -91,7 +112,7 @@ class PopaSchemaTests(unittest.TestCase):
 
     def test_email_verified_is_boolean(self):
         with self.assertRaises(sqlite3.IntegrityError):
-            self.db.execute("INSERT INTO accounts VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",2,1,1))
+            self.db.execute("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",2,1,1))
 
 if __name__ == "__main__":
     unittest.main()

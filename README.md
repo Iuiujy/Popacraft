@@ -32,7 +32,7 @@
 - Minecraft：Fabric 模组（客户端 + 可选服务端组件）。
 - 后端：Cloudflare Workers。
 - 结构化数据：Cloudflare D1。
-- 文件对象：Cloudflare R2（启用状态与费用需先确认）。
+- 文件托管：不使用 R2 或其他对象存储；头像由皮肤生成，服务器封面/资源包均为服主外链。
 - 实时会话：评估 Durable Objects / WebSocket；不能把 D1 当实时消息总线。
 - Web：Workers Static Assets 或独立前端，最终按首期部署验证决定。
 

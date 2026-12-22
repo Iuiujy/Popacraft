@@ -1,0 +1,10 @@
+{
+  "name": "@popacraft/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check src/index.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:schema": "python3 -m unittest test/schema_test.py"
+  }
+}

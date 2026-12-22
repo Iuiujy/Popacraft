@@ -1,6 +1,6 @@
 # Step 4 implementation plan — Tapa / Sipa / Pepa
 
-Step 4 builds the community and discovery layer on top of Popa identity. Cloudflare deployment is explicitly paused: this step is source, migrations, tests, and local UI work only. No Cloudflare resources, paid services, email vendor, DNS, or public deployment are created.
+Step 4 builds the community and discovery layer on top of Popa identity. D1 and Workers Free are approved for implementation and deployment. Do not enable R2, paid plans, paid services, paid email vendors, or paid add-ons. Cloudflare usage must remain within Free allowances; when limits are reached, fail closed with a clear maintenance response instead of upgrading.
 
 ## Delivery slices
 
@@ -29,7 +29,7 @@ Step 4 builds the community and discovery layer on top of Popa identity. Cloudfl
 - Fabric tablet integration is additive; limited mode remains functional when the server component is absent.
 
 ## Initial data model (4.1)
-Migration `0003_tapa_social.sql` establishes privacy preferences, friend requests, canonical friendships, blocks, direct conversations, conversation membership, messages, and message reports. It does not imply that these features are already exposed by the API.
+Migration `0005_tapa_social.sql` establishes privacy preferences, friend requests, canonical friendships, blocks, direct conversations, conversation membership, messages, and message reports. It does not imply that these features are already exposed by the API.
 
 ## Safety and product rules
 - No unsolicited mass messaging; block checks apply in both directions.
@@ -45,4 +45,11 @@ Migration `0003_tapa_social.sql` establishes privacy preferences, friend request
 - Directory listings have verifiable ownership, moderation, report/takedown, and promotion disclosure.
 - Sipa and Fabric surfaces use the same API rules.
 - Offline delivery, pagination, duplicate submission, abuse throttling, deletion, and reconnect behavior are tested.
-- No Cloudflare deployment is required to complete source-level Step 4 work.
+- D1 migrations and Worker deployment are verified on the Free plan; no R2 or paid add-ons are present.
+
+
+## Free-plan operation and quota behavior
+- D1 and Workers are deployed only on the account's Free plan. The app must not trigger an upgrade or add paid products.
+- The API must return a structured `503 SERVICE_BUSY` response for D1 quota/availability failures and must not retry in a way that amplifies exhausted quotas.
+- No object storage or media uploads exist; all covers and downloads are external links supplied by server owners.
+- D1 is persistence, not a realtime bus. The MVP uses pagination/polling; realtime requires a separate design and explicit implementation.
