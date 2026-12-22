@@ -176,12 +176,12 @@ async function completeServerClaim(request, env) {
   if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
   const code = String(parsed.value.claimCode ?? "");
   if (!/^[A-Za-z0-9_-]{40,64}$/.test(code)) return json({ error: "INVALID_OR_EXPIRED_CLAIM" }, 400);
-  const serverId = crypto.randomUUID(), credentialId = crypto.randomUUID();
+  const serverId = crypto.randomUUID(), credentialId = crypto.randomUUID(), redemptionId = crypto.randomUUID();
   const token = randomToken(), hash = await sha256Hex(code), tokenHash = await sha256Hex(token), now = Date.now();
   const results = await env.DB.batch([
-    env.DB.prepare("UPDATE server_claims SET consumed_at=? WHERE token_hash=? AND consumed_at IS NULL AND expires_at>?").bind(now, hash, now),
-    env.DB.prepare("INSERT INTO servers (id,owner_id,name,status,created_at,updated_at) SELECT ?,owner_id,server_name,'active',?,? FROM server_claims WHERE token_hash=? AND consumed_at=?")
-      .bind(serverId, now, now, hash, now),
+    env.DB.prepare("UPDATE server_claims SET consumed_at=?,redemption_id=? WHERE token_hash=? AND consumed_at IS NULL AND expires_at>?").bind(now, redemptionId, hash, now),
+    env.DB.prepare("INSERT INTO servers (id,owner_id,name,status,created_at,updated_at) SELECT ?,owner_id,server_name,'active',?,? FROM server_claims WHERE token_hash=? AND redemption_id=?")
+      .bind(serverId, now, now, hash, redemptionId),
     env.DB.prepare("INSERT INTO server_credentials (id,server_id,token_hash,scopes_json,created_at) SELECT ?,?,?, '[\"server:presence\",\"resource:transfer\"]',? WHERE EXISTS (SELECT 1 FROM servers WHERE id=?)")
       .bind(credentialId, serverId, tokenHash, now, serverId),
   ]);
@@ -189,6 +189,27 @@ async function completeServerClaim(request, env) {
     return json({ error: "INVALID_OR_EXPIRED_CLAIM" }, 409);
   }
   return json({ server: { id: serverId }, serverToken: token, tokenType: "Bearer", message: "Store this token securely. It will not be shown again." }, 201);
+}
+async function rotateServerCredential(request, env) {
+  const account = await requireAccount(request, env);
+  if (!account) return json({ error: "UNAUTHORIZED" }, 401);
+  if (account.email_verified !== 1) return json({ error: "EMAIL_NOT_VERIFIED" }, 403);
+  const parsed = await readJson(request);
+  if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
+  const serverId = String(parsed.value.serverId ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(serverId)) return json({ error: "INVALID_SERVER_ID" }, 400);
+  const server = await env.DB.prepare("SELECT id FROM servers WHERE id=? AND owner_id=? AND status='active'")
+    .bind(serverId, account.id).first();
+  if (!server) return json({ error: "SERVER_NOT_FOUND" }, 404);
+  const token = randomToken(), credentialId = crypto.randomUUID(), now = Date.now();
+  const tokenHash = await sha256Hex(token);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE server_credentials SET revoked_at=? WHERE server_id=? AND revoked_at IS NULL")
+      .bind(now, serverId),
+    env.DB.prepare("INSERT INTO server_credentials (id,server_id,token_hash,scopes_json,created_at) VALUES (?,?,?,'[\"server:presence\",\"resource:transfer\"]',?)")
+      .bind(credentialId, serverId, tokenHash, now),
+  ]);
+  return json({ serverId, serverToken: token, tokenType: "Bearer", message: "All previous credentials have been revoked. Store this token securely." });
 }
 async function handle(request, env) {
   if (request.method === "OPTIONS") {
@@ -212,6 +233,7 @@ async function handle(request, env) {
     }
     case "POST /v1/servers/claims": response = await createServerClaim(request, env); break;
     case "POST /v1/servers/claims/complete": response = await completeServerClaim(request, env); break;
+    case "POST /v1/servers/credentials/rotate": response = await rotateServerCredential(request, env); break;
     case "GET /v1/server/me": {
       const s = await requireServer(request, env);
       response = s ? json({ id: s.id, name: s.name, scopes: JSON.parse(s.scopes_json) }) : json({ error: "UNAUTHORIZED" }, 401);
