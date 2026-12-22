@@ -98,7 +98,27 @@ async function requireServer(request, env) {
     "SELECT s.id, s.name, s.owner_id, c.scopes_json FROM server_credentials c JOIN servers s ON s.id=c.server_id WHERE c.token_hash=? AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at>?)",
   ).bind(await sha256Hex(token), Date.now()).first();
 }
+async function rateLimited(request, env, bucket, limit, windowMs) {
+  // Trust only Cloudflare's edge-provided IP; missing IPs share a conservative bucket.
+  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+  const key = await sha256Hex(bucket + ":" + ip);
+  const now = Date.now(), windowStart = now - windowMs;
+  const row = await env.DB.prepare(
+    "INSERT INTO api_rate_limits (bucket_key,window_started_at,request_count,updated_at) VALUES (?,?,1,?) " +
+    "ON CONFLICT(bucket_key) DO UPDATE SET " +
+    "request_count=CASE WHEN api_rate_limits.window_started_at<=? THEN 1 ELSE api_rate_limits.request_count+1 END, " +
+    "window_started_at=CASE WHEN api_rate_limits.window_started_at<=? THEN excluded.window_started_at ELSE api_rate_limits.window_started_at END, " +
+    "updated_at=excluded.updated_at " +
+    "WHERE api_rate_limits.window_started_at<=? OR api_rate_limits.request_count<? RETURNING request_count"
+  ).bind(key, now, now, windowStart, windowStart, windowStart, limit).first();
+  return !row;
+}
+function rateLimitResponse(windowMs) {
+  return json({ error: "RATE_LIMITED", message: "Too many requests. Try again later." }, 429, { "retry-after": String(Math.ceil(windowMs / 1000)) });
+}
 async function register(request, env) {
+  const rateWindow = 15 * 60 * 1000;
+  if (await rateLimited(request, env, "register", 5, rateWindow)) return rateLimitResponse(rateWindow);
   const parsed = await readJson(request);
   if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
   const email = normalizeEmail(parsed.value.email);
@@ -125,22 +145,26 @@ async function register(request, env) {
   return json({ status: "verification_pending", message: "Account created. Complete email verification before signing in." }, 202);
 }
 async function verifyEmail(request, env) {
+  const rateWindow = 15 * 60 * 1000;
+  if (await rateLimited(request, env, "verify-email", 10, rateWindow)) return rateLimitResponse(rateWindow);
   const parsed = await readJson(request);
   if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
   const token = String(parsed.value.token ?? "");
   if (!/^[A-Za-z0-9_-]{40,64}$/.test(token)) return json({ error: "INVALID_OR_EXPIRED_TOKEN" }, 400);
   const hash = await sha256Hex(token), now = Date.now();
-  const row = await env.DB.prepare("SELECT account_id FROM email_verification_tokens WHERE token_hash=? AND expires_at>?")
-    .bind(hash, now).first();
-  if (!row) return json({ error: "INVALID_OR_EXPIRED_TOKEN" }, 400);
-  await env.DB.batch([
-    env.DB.prepare("UPDATE accounts SET email_verified=1,updated_at=? WHERE id=?").bind(now, row.account_id),
-    env.DB.prepare("DELETE FROM email_verification_tokens WHERE token_hash=?").bind(hash),
-    env.DB.prepare("DELETE FROM email_outbox WHERE account_id=? AND template='verify_email'").bind(row.account_id),
+  // Conditional update + token deletion in one D1 batch prevents concurrent replay.
+  const result = await env.DB.batch([
+    env.DB.prepare("UPDATE accounts SET email_verified=1,updated_at=? WHERE id=(SELECT account_id FROM email_verification_tokens WHERE token_hash=? AND expires_at>?)")
+      .bind(now, hash, now),
+    env.DB.prepare("DELETE FROM email_verification_tokens WHERE token_hash=? AND expires_at>?").bind(hash, now),
+    env.DB.prepare("DELETE FROM email_outbox WHERE account_id=(SELECT account_id FROM email_verification_tokens WHERE token_hash=?) AND template='verify_email'").bind(hash),
   ]);
+  if (!result?.[0]?.meta?.changes || !result?.[1]?.meta?.changes) return json({ error: "INVALID_OR_EXPIRED_TOKEN" }, 400);
   return json({ status: "verified", message: "Email address verified. You can now sign in." });
 }
 async function login(request, env) {
+  const rateWindow = 15 * 60 * 1000;
+  if (await rateLimited(request, env, "login", 10, rateWindow)) return rateLimitResponse(rateWindow);
   const parsed = await readJson(request);
   if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
   const email = normalizeEmail(parsed.value.email), password = parsed.value.password;
@@ -159,6 +183,8 @@ async function logout(request, env) {
   return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
 }
 async function createServerClaim(request, env) {
+  const rateWindow = 15 * 60 * 1000;
+  if (await rateLimited(request, env, "server-claim-create", 10, rateWindow)) return rateLimitResponse(rateWindow);
   const account = await requireAccount(request, env);
   if (!account) return json({ error: "UNAUTHORIZED" }, 401);
   if (account.email_verified !== 1) return json({ error: "EMAIL_NOT_VERIFIED" }, 403);
@@ -172,6 +198,8 @@ async function createServerClaim(request, env) {
   return json({ claimCode: code, expiresAt: expires }, 201);
 }
 async function completeServerClaim(request, env) {
+  const rateWindow = 15 * 60 * 1000;
+  if (await rateLimited(request, env, "server-claim-redeem", 10, rateWindow)) return rateLimitResponse(rateWindow);
   const parsed = await readJson(request);
   if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
   const code = String(parsed.value.claimCode ?? "");
