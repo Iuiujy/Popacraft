@@ -38,7 +38,7 @@
 
 ## 当前部署与外部配置
 - Worker：`https://popacraft-api.2196525070.workers.dev`
-- D1：Popacraft 主数据库；迁移 0001–0009 已应用，当前数据库约 416 KiB。
+- D1：Popacraft 主数据库；迁移 0001–0009 已应用，当前数据库约 428 KiB。
 - Workers Free + D1 Free；没有升级付费计划，没有启用 R2。
 - 邮件验证 outbox 已 AES-GCM 加密并有定时投递适配器；真实邮件送达仍需 Resend API key 与已验证发件地址。
 - Microsoft / Xbox / Minecraft Java 授权流程已实现 PKCE 与账号绑定；正式启用仍需注册 Microsoft 公共客户端并配置 Client ID。
