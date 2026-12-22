@@ -6,7 +6,7 @@ function b64url(bytes){return b64(bytes).replace(/\+/g,"-").replace(/\//g,"_").r
 function randomToken(){return b64url(crypto.getRandomValues(new Uint8Array(32)));}
 async function hash(value){const bytes=await crypto.subtle.digest("SHA-256",encoder.encode(value));return [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,"0")).join("");}
 function bearer(request){const m=/^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(request.headers.get("authorization")??"");return m?.[1]??null;}
-async function currentAccount(request,env){const t=bearer(request);if(!t)return null;return env.DB.prepare("SELECT a.id,a.username FROM auth_sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>?").bind(await hash(t),Date.now()).first();}
+async function currentAccount(request,env){const t=bearer(request);if(!t)return null;return env.DB.prepare("SELECT a.id,a.username,a.email_verified FROM auth_sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>?").bind(await hash(t),Date.now()).first();}
 async function encryptionKey(env){
   if(!env.OUTBOX_ENCRYPTION_KEY)return null;
   try{const raw=unb64(env.OUTBOX_ENCRYPTION_KEY);if(raw.length!==32)return null;return await crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},false,["encrypt","decrypt"]);}catch{return null;}
