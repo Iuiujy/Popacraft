@@ -41,7 +41,7 @@ Migration `0002_api_rate_limits.sql` adds the persistent rate-limit buckets. Buc
 
 ## Email delivery boundary
 
-No email vendor or paid email service is configured. Registration creates an internal outbox item, but a delivery adapter must be added before a deployed service can send verification messages. Do not expose the token in production responses as a workaround.
+Registration encrypts one-time verification tokens with AES-GCM before storing them in D1. A scheduled Worker can deliver the outbox through the Resend HTTP API when RESEND_API_KEY and EMAIL_FROM are configured. Without those values, messages remain queued and are not reported as delivered. Never expose verification tokens in production responses. The OUTBOX_ENCRYPTION_KEY is a Worker secret; it is not committed to the repository.
 
 ## Free-first deployment policy
 
@@ -61,7 +61,7 @@ python3 -m unittest apps/api/test/schema_test.py
 node --check apps/api/src/index.mjs
 ```
 
-No Wrangler config is included yet. The project will use Cloudflare's currently recommended CLI workflow after the free account state and deployment method are confirmed.
+Wrangler configuration is included for the Workers Free + D1 Free deployment. The API and Sipa portal share one Worker origin. The Worker cron runs every five minutes and safely skips delivery until the Resend provider is configured.
 
 
 ## File and external-link policy
@@ -69,3 +69,18 @@ Popacraft does not use R2 or any object-storage service. Player avatars are gene
 
 ## Remaining Step 3 external integrations
 Microsoft account linking still requires registering an OAuth application and verifying the current official Microsoft/Minecraft authorization flow. Email delivery still requires a provider adapter; the internal outbox does not mean an email has been sent. Cloudflare resources remain uncreated and undeployed while deployment is paused.
+
+
+## Microsoft / Minecraft identity linking
+- Existing Popa accounts can start a Microsoft authorization-code + PKCE flow at GET /v1/auth/microsoft/start.
+- The callback exchanges the authorization code, performs Xbox Live and XSTS authentication, then requests the Minecraft Java profile.
+- Only the Minecraft Java profile UUID and display name are stored; Microsoft, Xbox, XSTS, and Minecraft access tokens are discarded.
+- No Microsoft password is collected. A Microsoft public-client application registration is required before the flow can run.
+- Configure MICROSOFT_CLIENT_ID as a Worker variable and use the configured MICROSOFT_REDIRECT_URI. The callback is bound to a short-lived, one-use state and PKCE verifier.
+- GET /v1/me/identities lists linked identities; DELETE /v1/me/identities/minecraft unlinks the current account.
+
+## Deployment secrets and external prerequisites
+- Required for encrypted email queueing: OUTBOX_ENCRYPTION_KEY (base64-encoded 32-byte AES key, Worker secret).
+- Required for actual email delivery: RESEND_API_KEY (Worker secret) and EMAIL_FROM (verified sender address variable).
+- Required for Microsoft linking: MICROSOFT_CLIENT_ID (public client application ID variable). Register the exact redirect URI shown in wrangler.toml and enable XboxLive.signin.
+- The repository contains no secret values. If an email provider or OAuth application is not configured, the related operation fails closed with an explicit status.
