@@ -18,7 +18,7 @@ class PopaSchemaTests(unittest.TestCase):
     def test_expected_tables_exist(self):
         rows = self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         names = {row[0] for row in rows}
-        self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits"}.issubset(names))
+        self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits","server_resource_links"}.issubset(names))
 
     def test_username_is_case_insensitive_unique(self):
         self.db.execute("INSERT INTO accounts VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",0,1,1))
@@ -28,6 +28,26 @@ class PopaSchemaTests(unittest.TestCase):
     def test_foreign_keys_prevent_orphan_sessions(self):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO auth_sessions VALUES (?,?,?,?)", ("token-hash","missing-account",1,2))
+
+    def test_profile_and_server_directory_defaults(self):
+        self.db.execute("INSERT INTO accounts (id,email,username,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                        ("a1","a@example.com","PlayerOne","hash",1,1))
+        self.db.execute("INSERT INTO servers (id,owner_id,name,created_at,updated_at) VALUES (?,?,?,?,?)",
+                        ("s1","a1","Example",1,1))
+        self.assertEqual(self.db.execute("SELECT bio,display_name FROM accounts WHERE id='a1'").fetchone(), ("", None))
+        self.assertEqual(self.db.execute("SELECT directory_enabled,resources_enabled,rewards_enabled,join_broadcast_enabled FROM servers WHERE id='s1'").fetchone(), (0,0,0,0))
+
+    def test_resource_link_constraints(self):
+        self.db.execute("INSERT INTO accounts (id,email,username,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                        ("a1","a@example.com","PlayerOne","hash",1,1))
+        self.db.execute("INSERT INTO servers (id,owner_id,name,created_at,updated_at) VALUES (?,?,?,?,?)",
+                        ("s1","a1","Example",1,1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO server_resource_links (id,server_id,kind,title,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                            ("r1","s1","resource","No URL",1,1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO server_resource_links (id,server_id,kind,title,resource_url,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+                            ("r2","s1","invalid","Bad kind","https://example.com",1,1))
 
     def test_email_verified_is_boolean(self):
         with self.assertRaises(sqlite3.IntegrityError):
