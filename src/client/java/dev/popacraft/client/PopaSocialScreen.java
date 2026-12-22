@@ -4,6 +4,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.util.FormattedCharSequence;
@@ -30,7 +31,7 @@ public final class PopaSocialScreen extends Screen {
         password = new EditBox(this.font, 216, 48, 190, 20, Component.literal("Password"));
         password.setMaxLength(128);
         password.setHint(Component.literal("Password"));
-        password.setFormatter((value, index) -> FormattedCharSequence.forward("*".repeat(value.length()), Style.EMPTY));
+        password.addFormatter((value, index) -> FormattedCharSequence.forward("*".repeat(value.length()), Style.EMPTY));
         this.addRenderableWidget(email);
         this.addRenderableWidget(password);
         this.addRenderableWidget(Button.builder(Component.literal("Sign in"), button -> {
@@ -96,7 +97,9 @@ public final class PopaSocialScreen extends Screen {
     }
 
     @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        double mouseX = event.x();
+        double mouseY = event.y();
         if (mouseX >= 230 && mouseX <= 455 && mouseY >= 144 && mouseY < 144 + 12 * 14) {
             int index = (int) ((mouseY - 144) / 14);
             List<PopaApiClient.Conversation> conversations = PopaApiClient.getConversations();
@@ -105,7 +108,7 @@ public final class PopaSocialScreen extends Screen {
                 return true;
             }
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        return super.mouseClicked(event, doubleClick);
     }
 
     @Override
