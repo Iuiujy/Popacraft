@@ -23,7 +23,7 @@ class PopaSchemaTests(unittest.TestCase):
     def test_username_is_case_insensitive_unique(self):
         self.db.execute("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",0,1,1))
         with self.assertRaises(sqlite3.IntegrityError):
-            self.db.execute("INSERT INTO accounts VALUES (?,?,?,?,?,?,?)", ("a2","b@example.com","playerone","hash",0,1,1))
+            self.db.execute("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", ("a2","b@example.com","playerone","hash",0,1,1))
 
     def test_foreign_keys_prevent_orphan_sessions(self):
         with self.assertRaises(sqlite3.IntegrityError):
@@ -51,7 +51,7 @@ class PopaSchemaTests(unittest.TestCase):
 
     def test_email_verified_is_boolean(self):
         with self.assertRaises(sqlite3.IntegrityError):
-            self.db.execute("INSERT INTO accounts VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",2,1,1))
+            self.db.execute("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",2,1,1))
 
 if __name__ == "__main__":
     unittest.main()
