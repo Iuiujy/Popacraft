@@ -1,3 +1,4 @@
+import { handleIntegrations, encryptOutboxToken, deliverOutbox } from "./integrations.mjs";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const VERIFY_TTL_MS = 15 * 60 * 1000;
 const PASSWORD_ITERATIONS = 210_000;
@@ -129,6 +130,8 @@ async function register(request, env) {
   }
   const id = crypto.randomUUID(), outboxId = crypto.randomUUID();
   const token = randomToken(), now = Date.now(), expires = now + VERIFY_TTL_MS;
+  const encryptedPayload = await encryptOutboxToken(env, token);
+  if (!encryptedPayload) return json({ error: "EMAIL_ENCRYPTION_NOT_CONFIGURED", message: "Verification email encryption is not configured; registration is temporarily unavailable." }, 503);
   try {
     await env.DB.batch([
       env.DB.prepare("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,0,?,?)")
@@ -136,13 +139,13 @@ async function register(request, env) {
       env.DB.prepare("INSERT INTO email_verification_tokens (token_hash,account_id,expires_at,created_at) VALUES (?,?,?,?)")
         .bind(await sha256Hex(token), id, expires, now),
       env.DB.prepare("INSERT INTO email_outbox (id,account_id,recipient,template,payload_json,created_at,expires_at) VALUES (?,?,?,'verify_email',?,?,?)")
-        .bind(outboxId, id, email, JSON.stringify({ verificationToken: token }), now, expires),
+        .bind(outboxId, id, email, encryptedPayload, now, expires),
     ]);
   } catch {
     console.warn(JSON.stringify({ event: "account_registration_rejected", reason: "unique_constraint" }));
     return json({ error: "ACCOUNT_UNAVAILABLE", message: "This email or username cannot be registered." }, 409);
   }
-  return json({ status: "verification_pending", message: "Account created. Complete email verification before signing in." }, 202);
+  return json({ status: "verification_pending", emailDelivery: env.RESEND_API_KEY && env.EMAIL_FROM ? "queued" : "provider_not_configured", message: "Account created. Verification is queued; delivery requires a configured email provider." }, 202);
 }
 async function verifyEmail(request, env) {
   const rateWindow = 15 * 60 * 1000;
@@ -411,6 +414,7 @@ async function handle(request, env) {
   return response;
 }
 export default {
+  async scheduled(controller, env, ctx) { ctx.waitUntil(deliverOutbox(env)); },
   async fetch(request, env) {
     try { return await handle(request, env); }
     catch (error) {
