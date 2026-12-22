@@ -20,6 +20,7 @@ var authToken=null,currentConversation=null,currentOther=null,myAccountId=null;
 var $=function(id){return document.getElementById(id)};
 var esc=function(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})};
 var note=function(text){$("notice").textContent=text;$("notice").classList.remove("hidden")};
+var query=new URLSearchParams(location.search);if(query.get("token")){api("/v1/auth/verify-email","POST",{token:query.get("token")}).then(function(){note("邮箱验证成功，现在可以登录。")}).catch(function(e){note("邮箱验证失败："+e.message)})}if(query.get("minecraft")){note(query.get("minecraft")==="linked"?"Minecraft Java 正版账号关联成功。":"Minecraft 账号关联未完成："+query.get("minecraft"))}
 var api=async function(path,method,data){var r=await fetch(path,{method:method||"GET",headers:Object.assign({"accept":"application/json"},authToken?{"authorization":"Bearer "+authToken}: {},data?{"content-type":"application/json"}:{}),body:data?JSON.stringify(data):undefined});var d=null;if(r.status!==204){try{d=await r.json()}catch(e){d={error:"INVALID_RESPONSE"}}}if(!r.ok)throw new Error((d&&d.message)|| (d&&d.error)||("HTTP "+r.status));return d};
 var safeUrl=function(v){try{var u=new URL(v);return u.protocol==="https:"&&!u.username&&!u.password?u.href:null}catch(e){return null}};
 var showApp=function(name){$("auth").classList.add("hidden");$("app").classList.remove("hidden");$("accountLabel").textContent=name||"已登录";$("welcome").textContent="你好，"+(name||"玩家");loadAll()};
@@ -51,7 +52,7 @@ $("heartbeat").onclick=async function(){try{await api("/v1/presence/heartbeat","
 </script></body></html>`;
 export function portalResponse(request) {
   const url=new URL(request.url);
-  if(request.method!=="GET"||(url.pathname!=="/"&&url.pathname!=="/portal"))return null;
+  if(request.method!=="GET"||(url.pathname!=="/"&&url.pathname!=="/portal"&&url.pathname!=="/verify-email"))return null;
   return new Response(page,{headers:{
     "content-type":"text/html; charset=utf-8","cache-control":"no-store",
     "content-security-policy":"default-src 'self'; img-src 'self' https: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
