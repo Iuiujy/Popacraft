@@ -1,0 +1,238 @@
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const VERIFY_TTL_MS = 15 * 60 * 1000;
+const PASSWORD_ITERATIONS = 210_000;
+const PASSWORD_BYTES = 32;
+const MAX_BODY_BYTES = 16 * 1024;
+const encoder = new TextEncoder();
+
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), { status, headers: {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers,
+  }});
+}
+function base64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+function toBase64(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+function fromBase64(value) { return Uint8Array.from(atob(value), c => c.charCodeAt(0)); }
+
+export function randomToken(byteLength = 32) {
+  return base64Url(crypto.getRandomValues(new Uint8Array(byteLength)));
+}
+export async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+export async function hashPassword(password, salt = crypto.getRandomValues(new Uint8Array(16))) {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: PASSWORD_ITERATIONS }, key, PASSWORD_BYTES * 8,
+  );
+  return "pbkdf2-sha256$" + PASSWORD_ITERATIONS + "$" + toBase64(salt) + "$" + toBase64(new Uint8Array(bits));
+}
+export async function verifyPassword(password, encoded) {
+  const [algorithm, iterationsText, saltText, expectedText] = String(encoded).split("$");
+  if (algorithm !== "pbkdf2-sha256" || Number(iterationsText) !== PASSWORD_ITERATIONS || !saltText || !expectedText) return false;
+  const actual = await hashPassword(password, fromBase64(saltText));
+  const a = encoder.encode(actual.split("$")[3]), b = encoder.encode(expectedText);
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+export function normalizeEmail(value) { return String(value ?? "").trim().toLowerCase(); }
+export function isValidEmail(value) {
+  const email = normalizeEmail(value);
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+export function isValidUsername(value) { return /^[A-Za-z0-9_]{3,16}$/.test(String(value ?? "")); }
+export function isValidPassword(value) { return typeof value === "string" && value.length >= 12 && value.length <= 128; }
+
+function corsHeaders(request, env) {
+  const origin = request.headers.get("origin");
+  if (!origin) return {};
+  const allowed = String(env.ALLOWED_ORIGINS ?? "").split(",").map(s => s.trim()).filter(Boolean);
+  if (!allowed.includes(origin)) return {};
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "GET,POST,OPTIONS",
+    "access-control-allow-headers": "authorization,content-type",
+    "access-control-max-age": "86400", vary: "Origin",
+  };
+}
+async function readJson(request) {
+  if (!(request.headers.get("content-type") ?? "").toLowerCase().includes("application/json")) {
+    return { error: "Content-Type must be application/json" };
+  }
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return { error: "Request body is too large" };
+  const text = await request.text();
+  if (encoder.encode(text).byteLength > MAX_BODY_BYTES) return { error: "Request body is too large" };
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? { value } : { error: "JSON body must be an object" };
+  } catch { return { error: "Malformed JSON body" }; }
+}
+function bearerToken(request) {
+  const match = /^Bearer ([A-Za-z0-9_-]{32,128})$/.exec(request.headers.get("authorization") ?? "");
+  return match?.[1] ?? null;
+}
+async function requireAccount(request, env) {
+  const token = bearerToken(request);
+  if (!token) return null;
+  return env.DB.prepare(
+    "SELECT a.id, a.email, a.username, a.email_verified, a.created_at FROM auth_sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>?",
+  ).bind(await sha256Hex(token), Date.now()).first();
+}
+async function requireServer(request, env) {
+  const token = bearerToken(request);
+  if (!token) return null;
+  return env.DB.prepare(
+    "SELECT s.id, s.name, s.owner_id, c.scopes_json FROM server_credentials c JOIN servers s ON s.id=c.server_id WHERE c.token_hash=? AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at>?)",
+  ).bind(await sha256Hex(token), Date.now()).first();
+}
+async function register(request, env) {
+  const parsed = await readJson(request);
+  if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
+  const email = normalizeEmail(parsed.value.email);
+  const username = String(parsed.value.username ?? "").trim();
+  const password = parsed.value.password;
+  if (!isValidEmail(email) || !isValidUsername(username) || !isValidPassword(password)) {
+    return json({ error: "VALIDATION_FAILED", message: "Provide a valid email, a 3-16 character username, and a 12-128 character password." }, 400);
+  }
+  const id = crypto.randomUUID(), outboxId = crypto.randomUUID();
+  const token = randomToken(), now = Date.now(), expires = now + VERIFY_TTL_MS;
+  try {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,0,?,?)")
+        .bind(id, email, username, await hashPassword(password), now, now),
+      env.DB.prepare("INSERT INTO email_verification_tokens (token_hash,account_id,expires_at,created_at) VALUES (?,?,?,?)")
+        .bind(await sha256Hex(token), id, expires, now),
+      env.DB.prepare("INSERT INTO email_outbox (id,account_id,recipient,template,payload_json,created_at,expires_at) VALUES (?,?,?,'verify_email',?,?,?)")
+        .bind(outboxId, id, email, JSON.stringify({ verificationToken: token }), now, expires),
+    ]);
+  } catch {
+    console.warn(JSON.stringify({ event: "account_registration_rejected", reason: "unique_constraint" }));
+    return json({ error: "ACCOUNT_UNAVAILABLE", message: "This email or username cannot be registered." }, 409);
+  }
+  return json({ status: "verification_pending", message: "Account created. Complete email verification before signing in." }, 202);
+}
+async function verifyEmail(request, env) {
+  const parsed = await readJson(request);
+  if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
+  const token = String(parsed.value.token ?? "");
+  if (!/^[A-Za-z0-9_-]{40,64}$/.test(token)) return json({ error: "INVALID_OR_EXPIRED_TOKEN" }, 400);
+  const hash = await sha256Hex(token), now = Date.now();
+  const row = await env.DB.prepare("SELECT account_id FROM email_verification_tokens WHERE token_hash=? AND expires_at>?")
+    .bind(hash, now).first();
+  if (!row) return json({ error: "INVALID_OR_EXPIRED_TOKEN" }, 400);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE accounts SET email_verified=1,updated_at=? WHERE id=?").bind(now, row.account_id),
+    env.DB.prepare("DELETE FROM email_verification_tokens WHERE token_hash=?").bind(hash),
+    env.DB.prepare("DELETE FROM email_outbox WHERE account_id=? AND template='verify_email'").bind(row.account_id),
+  ]);
+  return json({ status: "verified", message: "Email address verified. You can now sign in." });
+}
+async function login(request, env) {
+  const parsed = await readJson(request);
+  if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
+  const email = normalizeEmail(parsed.value.email), password = parsed.value.password;
+  if (!isValidEmail(email) || typeof password !== "string" || password.length > 128) return json({ error: "INVALID_CREDENTIALS" }, 401);
+  const account = await env.DB.prepare("SELECT id,password_hash,email_verified FROM accounts WHERE email=?").bind(email).first();
+  if (!account || !(await verifyPassword(password, account.password_hash))) return json({ error: "INVALID_CREDENTIALS" }, 401);
+  if (account.email_verified !== 1) return json({ error: "EMAIL_NOT_VERIFIED", message: "Verify your email before signing in." }, 403);
+  const token = randomToken(), now = Date.now(), expires = now + SESSION_TTL_MS;
+  await env.DB.prepare("INSERT INTO auth_sessions (token_hash,account_id,created_at,expires_at) VALUES (?,?,?,?)")
+    .bind(await sha256Hex(token), account.id, now, expires).run();
+  return json({ token, tokenType: "Bearer", expiresAt: expires });
+}
+async function logout(request, env) {
+  const token = bearerToken(request);
+  if (token) await env.DB.prepare("DELETE FROM auth_sessions WHERE token_hash=?").bind(await sha256Hex(token)).run();
+  return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+}
+async function createServerClaim(request, env) {
+  const account = await requireAccount(request, env);
+  if (!account) return json({ error: "UNAUTHORIZED" }, 401);
+  if (account.email_verified !== 1) return json({ error: "EMAIL_NOT_VERIFIED" }, 403);
+  const parsed = await readJson(request);
+  if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
+  const name = String(parsed.value.name ?? "").trim();
+  if (name.length < 3 || name.length > 64 || /[\u0000-\u001f]/.test(name)) return json({ error: "INVALID_SERVER_NAME" }, 400);
+  const code = randomToken(), now = Date.now(), expires = now + 10 * 60 * 1000;
+  await env.DB.prepare("INSERT INTO server_claims (token_hash,owner_id,server_name,created_at,expires_at) VALUES (?,?,?,?,?)")
+    .bind(await sha256Hex(code), account.id, name, now, expires).run();
+  return json({ claimCode: code, expiresAt: expires }, 201);
+}
+async function completeServerClaim(request, env) {
+  const parsed = await readJson(request);
+  if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
+  const code = String(parsed.value.claimCode ?? "");
+  if (!/^[A-Za-z0-9_-]{40,64}$/.test(code)) return json({ error: "INVALID_OR_EXPIRED_CLAIM" }, 400);
+  const serverId = crypto.randomUUID(), credentialId = crypto.randomUUID();
+  const token = randomToken(), hash = await sha256Hex(code), tokenHash = await sha256Hex(token), now = Date.now();
+  const results = await env.DB.batch([
+    env.DB.prepare("UPDATE server_claims SET consumed_at=? WHERE token_hash=? AND consumed_at IS NULL AND expires_at>?").bind(now, hash, now),
+    env.DB.prepare("INSERT INTO servers (id,owner_id,name,status,created_at,updated_at) SELECT ?,owner_id,server_name,'active',?,? FROM server_claims WHERE token_hash=? AND consumed_at=?")
+      .bind(serverId, now, now, hash, now),
+    env.DB.prepare("INSERT INTO server_credentials (id,server_id,token_hash,scopes_json,created_at) SELECT ?,?,?, '[\"server:presence\",\"resource:transfer\"]',? WHERE EXISTS (SELECT 1 FROM servers WHERE id=?)")
+      .bind(credentialId, serverId, tokenHash, now, serverId),
+  ]);
+  if (!results?.[0]?.meta?.changes || !results?.[1]?.meta?.changes || !results?.[2]?.meta?.changes) {
+    return json({ error: "INVALID_OR_EXPIRED_CLAIM" }, 409);
+  }
+  return json({ server: { id: serverId }, serverToken: token, tokenType: "Bearer", message: "Store this token securely. It will not be shown again." }, 201);
+}
+async function handle(request, env) {
+  if (request.method === "OPTIONS") {
+    const headers = corsHeaders(request, env);
+    return headers["access-control-allow-origin"] ? new Response(null, { status: 204, headers }) : new Response(null, { status: 403 });
+  }
+  const url = new URL(request.url);
+  if (request.method === "GET" && url.pathname === "/health") return json({ status: "ok", service: "popacraft-api", apiVersion: 1 });
+  if (!env.DB) return json({ error: "SERVICE_UNAVAILABLE" }, 503);
+  const route = request.method + " " + url.pathname;
+  let response;
+  switch (route) {
+    case "POST /v1/auth/register": response = await register(request, env); break;
+    case "POST /v1/auth/verify-email": response = await verifyEmail(request, env); break;
+    case "POST /v1/auth/login": response = await login(request, env); break;
+    case "POST /v1/auth/logout": response = await logout(request, env); break;
+    case "GET /v1/me": {
+      const a = await requireAccount(request, env);
+      response = a ? json({ id: a.id, email: a.email, username: a.username, emailVerified: a.email_verified === 1, createdAt: a.created_at }) : json({ error: "UNAUTHORIZED" }, 401);
+      break;
+    }
+    case "POST /v1/servers/claims": response = await createServerClaim(request, env); break;
+    case "POST /v1/servers/claims/complete": response = await completeServerClaim(request, env); break;
+    case "GET /v1/server/me": {
+      const s = await requireServer(request, env);
+      response = s ? json({ id: s.id, name: s.name, scopes: JSON.parse(s.scopes_json) }) : json({ error: "UNAUTHORIZED" }, 401);
+      break;
+    }
+    default: response = json({ error: "NOT_FOUND" }, 404);
+  }
+  const headers = corsHeaders(request, env);
+  if (headers["access-control-allow-origin"]) {
+    const merged = new Headers(response.headers);
+    for (const [key, value] of Object.entries(headers)) merged.set(key, value);
+    return new Response(response.body, { status: response.status, headers: merged });
+  }
+  return response;
+}
+export default {
+  async fetch(request, env) {
+    try { return await handle(request, env); }
+    catch (error) {
+      console.error(JSON.stringify({ event: "request_failed", name: error instanceof Error ? error.name : "UnknownError" }));
+      return json({ error: "INTERNAL_ERROR" }, 500);
+    }
+  },
+};
