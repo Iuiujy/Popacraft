@@ -18,7 +18,7 @@ class PopaSchemaTests(unittest.TestCase):
     def test_expected_tables_exist(self):
         rows = self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         names = {row[0] for row in rows}
-        self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits","server_resource_links"}.issubset(names))
+        self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits","server_resource_links","external_identities","oauth_states"}.issubset(names))
 
     def test_username_is_case_insensitive_unique(self):
         self.db.execute("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",0,1,1))
@@ -48,6 +48,30 @@ class PopaSchemaTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO server_resource_links (id,server_id,kind,title,resource_url,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
                             ("r2","s1","invalid","Bad kind","https://example.com",1,1))
+
+
+    def test_external_identity_provider_is_unique_per_account_and_subject(self):
+        self.db.execute("INSERT INTO accounts (id,email,username,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                        ("a1","a@example.com","PlayerOne","hash",1,1))
+        self.db.execute("INSERT INTO accounts (id,email,username,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                        ("a2","b@example.com","PlayerTwo","hash",1,1))
+        self.db.execute("INSERT INTO external_identities VALUES (?,?,?,?,?,?)",
+                        ("e1","a1","minecraft_java","0123456789abcdef0123456789abcdef","PlayerOne",1))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO external_identities VALUES (?,?,?,?,?,?)",
+                            ("e2","a2","minecraft_java","0123456789abcdef0123456789abcdef","PlayerOne",2))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO external_identities VALUES (?,?,?,?,?,?)",
+                            ("e3","a1","minecraft_java","abcdef0123456789abcdef0123456789","PlayerTwo",2))
+
+    def test_oauth_state_is_account_bound_and_provider_checked(self):
+        self.db.execute("INSERT INTO accounts (id,email,username,password_hash,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                        ("a1","a@example.com","PlayerOne","hash",1,1))
+        self.db.execute("INSERT INTO oauth_states VALUES (?,?,?,?,?,?)",
+                        ("state-hash","a1","microsoft_minecraft","verifier",1,2))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO oauth_states VALUES (?,?,?,?,?,?)",
+                            ("bad-state","a1","unknown","verifier",1,2))
 
     def test_email_verified_is_boolean(self):
         with self.assertRaises(sqlite3.IntegrityError):
