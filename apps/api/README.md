@@ -25,6 +25,49 @@ The first Popa backend slice is a Cloudflare Worker-compatible module backed by 
 | POST | /v1/servers/credentials/rotate | Revoke prior server credentials and issue a replacement |
 | GET | /v1/server/me | Validate a server credential and return its identity/scopes |
 
+## Tapa / Sipa / Pepa routes
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET/PATCH | /v1/me/privacy | Read/update profile, online, last-seen, friend-request, and message visibility |
+| GET | /v1/friends | List friends plus incoming/outgoing requests |
+| POST | /v1/friends/requests | Send a friend request by account ID or username |
+| POST | /v1/friends/requests/:id/accept | Accept an incoming request |
+| POST | /v1/friends/requests/:id/decline | Decline an incoming request |
+| POST | /v1/friends/requests/:id/cancel | Cancel an outgoing request |
+| DELETE | /v1/friends/:accountId | Remove a friendship |
+| GET/POST | /v1/blocks | List or create directional blocks |
+| DELETE | /v1/blocks/:accountId | Unblock an account |
+| POST | /v1/conversations/direct | Create or reuse an allowed one-to-one conversation |
+| GET | /v1/conversations | List the current account's conversations and unread counts |
+| GET/POST | /v1/conversations/:id/messages | Paginated offline message history / send an idempotent message |
+| POST | /v1/conversations/:id/read | Update the current member's read cursor |
+| DELETE | /v1/messages/:id | Soft-delete the sender's own message |
+| POST | /v1/messages/:id/reports | Report a message |
+| POST | /v1/presence/heartbeat | Update the account's short-lived presence |
+| GET | /v1/presence/:accountId | Read presence subject to privacy rules |
+| GET | /v1/profiles/:accountIdOrUsername | Read a public/friends-visible profile |
+| GET/POST | /v1/feed, /v1/posts | Read the Tapa feed / publish a text-only post |
+| DELETE | /v1/posts/:id | Delete the author's own post |
+| POST | /v1/posts/:id/reports | Report a post |
+| GET | /v1/servers | Search public Pepa listings by query, version, loader, region, and tag |
+| GET | /v1/servers/:id | Read a published server listing and external resource links |
+| GET/PATCH | /v1/servers/:id/settings | Owner-only directory metadata, external links, and feature switches |
+| GET/POST/DELETE | /v1/me/server-favorites/:id | Add/remove a server favorite; GET collection at /v1/me/server-favorites |
+| POST | /v1/me/recent-servers/:id | Record a private, self-reported recent visit; GET collection at /v1/me/recent-servers |
+| POST | /v1/servers/:id/report | Report a published server; three open reports automatically move it to review |
+| GET | /v1/moderation/*-reports | Moderator-only report queues |
+| PATCH | /v1/moderation/*-reports/:id | Moderator review, dismissal, takedown, or message/post removal |
+
+### Social and discovery invariants
+- Blocks are checked in both directions for friend requests, conversations, and message access. Blocking removes an existing friendship and cancels pending requests.
+- Message and post bodies are bounded; message client nonces make retries idempotent. D1 stores messages for offline retrieval and pagination; it is not a realtime event bus.
+- Presence is a short-lived heartbeat with privacy-gated online and last-seen visibility.
+- Tapa feed posts are text-only. No image, avatar, attachment, or file upload exists.
+- Public server listings require a server claimed through the server-side component, owner-enabled directory visibility, and a published listing state.
+- Server covers and downloads are external HTTPS links; Popacraft does not fetch, proxy, cache, scan, or host those files.
+- Moderation roles are granted only through a controlled D1 administrative operation; there is no public role-grant API. Every moderation decision is written to moderation_actions.
+
 ## Security properties
 
 - Passwords use PBKDF2-HMAC-SHA-256 with a random per-account salt.
