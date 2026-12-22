@@ -97,15 +97,15 @@ class PopaSchemaTests(unittest.TestCase):
         self.insert_social_account("bob")
         self.db.execute("INSERT INTO direct_conversations VALUES (?,?,?,?,?)", ("c1", "alice", "bob", 1, 1))
         with self.assertRaises(sqlite3.IntegrityError):
-            self.db.execute("INSERT INTO direct_messages VALUES (?,?,?,?,?,?,?)", ("m1", "c1", "alice", "", 1, None, None))
+            self.db.execute("INSERT INTO direct_messages (id,conversation_id,sender_id,body,created_at,edited_at,deleted_at) VALUES (?,?,?,?,?,?,?)", ("m1", "c1", "alice", "", 1, None, None))
         with self.assertRaises(sqlite3.IntegrityError):
-            self.db.execute("INSERT INTO direct_messages VALUES (?,?,?,?,?,?,?)", ("m2", "c1", "alice", "x" * 2001, 1, None, None))
+            self.db.execute("INSERT INTO direct_messages (id,conversation_id,sender_id,body,created_at,edited_at,deleted_at) VALUES (?,?,?,?,?,?,?)", ("m2", "c1", "alice", "x" * 2001, 1, None, None))
 
     def test_message_reports_are_unique_per_reporter(self):
         self.insert_social_account("alice")
         self.insert_social_account("bob")
         self.db.execute("INSERT INTO direct_conversations VALUES (?,?,?,?,?)", ("c1", "alice", "bob", 1, 1))
-        self.db.execute("INSERT INTO direct_messages VALUES (?,?,?,?,?,?,?)", ("m1", "c1", "alice", "hello", 1, None, None))
+        self.db.execute("INSERT INTO direct_messages (id,conversation_id,sender_id,body,created_at,edited_at,deleted_at) VALUES (?,?,?,?,?,?,?)", ("m1", "c1", "alice", "hello", 1, None, None))
         self.db.execute("INSERT INTO message_reports (id,message_id,reporter_id,reason,created_at) VALUES (?,?,?,?,?)", ("r1", "m1", "bob", "spam", 2))
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO message_reports (id,message_id,reporter_id,reason,created_at) VALUES (?,?,?,?,?)", ("r2", "m1", "bob", "spam", 3))
