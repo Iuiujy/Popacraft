@@ -14,6 +14,7 @@ The first Popa backend slice is a Cloudflare Worker-compatible module backed by 
 | GET | /v1/me | Read the authenticated account profile |
 | POST | /v1/servers/claims | Create a ten-minute server enrollment claim |
 | POST | /v1/servers/claims/complete | Redeem a claim and issue a server credential once |
+| POST | /v1/servers/credentials/rotate | Revoke prior server credentials and issue a replacement |
 | GET | /v1/server/me | Validate a server credential and return its identity/scopes |
 
 ## Security properties
