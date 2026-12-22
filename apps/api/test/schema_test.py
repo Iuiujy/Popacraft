@@ -18,7 +18,7 @@ class PopaSchemaTests(unittest.TestCase):
     def test_expected_tables_exist(self):
         rows = self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         names = {row[0] for row in rows}
-        self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits","server_resource_links","account_privacy","friend_requests","friendships","account_blocks","direct_conversations","conversation_members","direct_messages","message_reports","account_presence","server_favorites","server_recent_plays","server_reports","account_roles","moderation_actions","social_posts","post_reports"}.issubset(names))
+        self.assertTrue({"accounts","email_verification_tokens","email_outbox","auth_sessions","server_claims","servers","server_credentials","api_rate_limits","server_resource_links","account_privacy","friend_requests","friendships","account_blocks","direct_conversations","conversation_members","direct_messages","message_reports","account_presence","server_favorites","server_recent_plays","server_reports","account_roles","moderation_actions","social_posts","post_reports","moderation_appeals"}.issubset(names))
 
     def test_username_is_case_insensitive_unique(self):
         self.db.execute("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",0,1,1))
@@ -156,6 +156,17 @@ class PopaSchemaTests(unittest.TestCase):
         self.db.execute("INSERT INTO post_reports (id,post_id,reporter_id,reason,created_at) VALUES (?,?,?,?,?)", ("pr1","p1","bob","spam",3))
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO post_reports (id,post_id,reporter_id,reason,created_at) VALUES (?,?,?,?,?)", ("pr2","p1","bob","spam",4))
+
+
+    def test_moderation_appeal_is_unique_per_action_and_account(self):
+        self.insert_social_account("alice")
+        self.db.execute("INSERT INTO moderation_actions (id,moderator_id,subject_type,subject_id,action,reason,created_at) VALUES (?,?,?,?,?,?,?)",
+                        ("act1","alice","post","post1","delete","policy",1))
+        self.db.execute("INSERT INTO moderation_appeals (id,action_id,account_id,reason,created_at) VALUES (?,?,?,?,?)",
+                        ("ap1","act1","alice","Please review",2))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO moderation_appeals (id,action_id,account_id,reason,created_at) VALUES (?,?,?,?,?)",
+                            ("ap2","act1","alice","Again",3))
 
     def test_email_verified_is_boolean(self):
         with self.assertRaises(sqlite3.IntegrityError):
