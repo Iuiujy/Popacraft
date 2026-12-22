@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS account_roles (
 CREATE TABLE IF NOT EXISTS moderation_actions (
   id TEXT PRIMARY KEY,
   moderator_id TEXT NOT NULL REFERENCES accounts(id),
-  subject_type TEXT NOT NULL CHECK (subject_type IN ('server','message','account')),
+  subject_type TEXT NOT NULL CHECK (subject_type IN ('server','message','post','account')),
   subject_id TEXT NOT NULL,
   action TEXT NOT NULL CHECK (length(action) BETWEEN 3 AND 40),
   reason TEXT NOT NULL CHECK (length(reason) BETWEEN 3 AND 500),
