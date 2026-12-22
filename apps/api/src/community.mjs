@@ -293,7 +293,7 @@ export async function handleCommunity(request,env,url) {
   if(method==="GET"&&(path==="/"||path==="/portal"))return null;
   if(method==="GET"&&path==="/v1/servers")return listServers(request,env);
   const detail=/^\/v1\/servers\/([0-9a-f-]{36})$/.exec(path);if(method==="GET"&&detail)return serverDetail(env,detail[1]);
-  const needsAuth=path.startsWith("/v1/me/")||path.startsWith("/v1/friends")||path.startsWith("/v1/blocks")||path.startsWith("/v1/conversations")||path.startsWith("/v1/messages")||path.startsWith("/v1/feed")||path.startsWith("/v1/posts")||path.startsWith("/v1/presence")||path.startsWith("/v1/moderation")||(path.startsWith("/v1/servers/")&&(method==="PATCH"||path.endsWith("/report")&&method==="POST"));
+  const needsAuth=path.startsWith("/v1/me/")||path.startsWith("/v1/friends")||path.startsWith("/v1/blocks")||path.startsWith("/v1/conversations")||path.startsWith("/v1/messages")||path.startsWith("/v1/feed")||path.startsWith("/v1/posts")||path.startsWith("/v1/presence")||path.startsWith("/v1/moderation")||path.startsWith("/v1/moderation-appeals")||(path.startsWith("/v1/servers/")&&(method==="PATCH"||path.endsWith("/report")&&method==="POST"));
   const me=token(request)?await account(request,env):null;
   if(needsAuth&&!me)return reply({error:"UNAUTHORIZED"},401);
   if(method==="GET"&&path==="/v1/me/privacy")return reply({privacy:await privacy(env,me.id)});
@@ -332,12 +332,47 @@ export async function handleCommunity(request,env,url) {
   const fav=/^\/v1\/me\/server-favorites\/([0-9a-f-]{36})$/.exec(path);if(fav&&method==="POST")return favorites(env,me,fav[1]);if(fav&&method==="DELETE")return favorites(env,me,fav[1],true);
   const recentMatch=/^\/v1\/me\/recent-servers\/([0-9a-f-]{36})$/.exec(path);if(method==="POST"&&recentMatch)return recent(env,me,recentMatch[1]);
   const serverReport=/^\/v1\/servers\/([0-9a-f-]{36})\/report$/.exec(path);if(method==="POST"&&serverReport)return reportServer(request,env,me,serverReport[1]);
+  if(method==="POST"&&path==="/v1/moderation-appeals")return createAppeal(request,env,me);
+  if(path==="/v1/moderation/appeals"&&method==="GET")return (await isModerator(env,me.id))?appealsQueue(env):reply({error:"FORBIDDEN"},403);
+  const appealRoute=/^\\/v1\\/moderation\\/appeals\\/([0-9a-f-]{36})$/.exec(path);if(method==="PATCH"&&appealRoute)return (await isModerator(env,me.id))?resolveAppeal(request,env,me,appealRoute[1]):reply({error:"FORBIDDEN"},403);
   if(path==="/v1/moderation/server-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"servers"):reply({error:"FORBIDDEN"},403);
   if(path==="/v1/moderation/message-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"messages"):reply({error:"FORBIDDEN"},403);
   const serverModeration=/^\/v1\/moderation\/server-reports\/([0-9a-f-]{36})$/.exec(path);if(serverModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"server",serverModeration[1]):reply({error:"FORBIDDEN"},403);
   const messageModeration=/^\/v1\/moderation\/message-reports\/([0-9a-f-]{36})$/.exec(path);if(messageModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"message",messageModeration[1]):reply({error:"FORBIDDEN"},403);
   if(path==="/v1/moderation/post-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"posts"):reply({error:"FORBIDDEN"},403);
   const postModeration=/^\/v1\/moderation\/post-reports\/([0-9a-f-]{36})$/.exec(path);if(postModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"post",postModeration[1]):reply({error:"FORBIDDEN"},403);
+async function createAppeal(request,env,me) {
+  const p=await body(request);if(p.error)return reply({error:"INVALID_REQUEST",message:p.error},400);
+  const actionId=String(p.value.actionId??""),reason=typeof p.value.reason==="string"?p.value.reason.trim():"";
+  if(!uuid.test(actionId)||reason.length<3||reason.length>1000)return reply({error:"INVALID_APPEAL"},400);
+  const action=await env.DB.prepare("SELECT * FROM moderation_actions WHERE id=?").bind(actionId).first();if(!action)return reply({error:"ACTION_NOT_FOUND"},404);
+  let owner=null;
+  if(action.subject_type==="server")owner=await env.DB.prepare("SELECT owner_id AS id FROM servers WHERE id=?").bind(action.subject_id).first();
+  if(action.subject_type==="post")owner=await env.DB.prepare("SELECT author_id AS id FROM social_posts WHERE id=?").bind(action.subject_id).first();
+  if(action.subject_type==="message")owner=await env.DB.prepare("SELECT sender_id AS id FROM direct_messages WHERE id=?").bind(action.subject_id).first();
+  if(action.subject_type==="account"&&action.subject_id===me.id)owner={id:me.id};
+  if(!owner||owner.id!==me.id)return reply({error:"APPEAL_NOT_ALLOWED"},403);
+  try{const id=crypto.randomUUID();await env.DB.prepare("INSERT INTO moderation_appeals (id,action_id,account_id,reason,created_at) VALUES (?,?,?,?,?)").bind(id,actionId,me.id,reason,Date.now()).run();return reply({appealId:id,status:"open"},201);}
+  catch{return reply({error:"APPEAL_ALREADY_EXISTS"},409);}
+}
+async function appealsQueue(env) {
+  const rows=await env.DB.prepare("SELECT a.id,a.action_id,a.account_id,a.reason,a.status,a.created_at,m.subject_type,m.subject_id,m.action,m.reason AS moderation_reason FROM moderation_appeals a JOIN moderation_actions m ON m.id=a.action_id WHERE a.status IN ('open','reviewing') ORDER BY a.created_at ASC LIMIT 100").all();
+  return reply({appeals:rows.results??[]});
+}
+async function resolveAppeal(request,env,me,id) {
+  const p=await body(request);if(p.error)return reply({error:"INVALID_REQUEST",message:p.error},400);
+  const action=String(p.value.action??""),note=typeof p.value.note==="string"?p.value.note.trim():"";
+  if(!["review","accept","reject"].includes(action)||note.length>500)return reply({error:"INVALID_APPEAL_RESOLUTION"},400);
+  const appeal=await env.DB.prepare("SELECT * FROM moderation_appeals WHERE id=?").bind(id).first();if(!appeal)return reply({error:"APPEAL_NOT_FOUND"},404);
+  const now=Date.now(),status=action==="review"?"reviewing":action==="accept"?"accepted":"rejected";
+  await env.DB.prepare("UPDATE moderation_appeals SET status=?,resolved_at=?,resolved_by=?,resolution_note=? WHERE id=?").bind(status,action==="review"?null:now,action==="review"?null:me.id,note,id).run();
+  if(action!=="review")await env.DB.prepare("INSERT INTO moderation_actions (id,moderator_id,subject_type,subject_id,action,reason,created_at) SELECT ?,?,subject_type,subject_id,?, ?,? FROM moderation_actions WHERE id=?").bind(crypto.randomUUID(),me.id,"appeal_"+action,note||("Appeal "+action),now,appeal.action_id).run();
+  if(action==="accept"){
+    const original=await env.DB.prepare("SELECT subject_type,subject_id,action FROM moderation_actions WHERE id=?").bind(appeal.action_id).first();
+    if(original?.subject_type==="server"&&original.action==="suspend")await env.DB.prepare("UPDATE servers SET listing_state='published',updated_at=? WHERE id=? AND directory_enabled=1").bind(now,original.subject_id).run();
+  }
+  return reply({status});
+}
 async function isModerator(env,id) {
   return !!(await env.DB.prepare("SELECT 1 AS yes FROM account_roles WHERE account_id=? AND role IN ('moderator','administrator') LIMIT 1").bind(id).first());
 }
