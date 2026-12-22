@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS server_claims (
   server_name TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  consumed_at INTEGER
+  consumed_at INTEGER,
+  redemption_id TEXT UNIQUE
 );
 CREATE INDEX IF NOT EXISTS idx_server_claims_expiry ON server_claims(expires_at);
 CREATE TABLE IF NOT EXISTS servers (
