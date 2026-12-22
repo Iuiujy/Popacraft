@@ -74,7 +74,7 @@ public final class PopaCraft implements ModInitializer {
         HTTP.sendAsync(request, HttpResponse.BodyHandlers.ofString())
                 .thenAccept(response -> server.execute(() -> {
                     if (response.statusCode() != 201) {
-                        source.sendError(Component.literal("Popacraft claim failed (HTTP " + response.statusCode() + "). Check the claim code and try again."));
+                        source.sendFailure(Component.literal("Popacraft claim failed (HTTP " + response.statusCode() + "). Check the claim code and try again."));
                         return;
                     }
                     try {
@@ -83,14 +83,14 @@ public final class PopaCraft implements ModInitializer {
                         String serverId = serverData.get("id").getAsString();
                         String serverToken = result.get("serverToken").getAsString();
                         saveCredential(serverId, serverToken);
-                        source.sendFeedback(() -> Component.literal("Popacraft server claimed. Credential saved to the server config directory."), false);
+                        source.sendSuccess(() -> Component.literal("Popacraft server claimed. Credential saved to the server config directory."), false);
                     } catch (Exception error) {
-                        source.sendError(Component.literal("Claim succeeded but the server credential could not be saved. Check server file permissions."));
+                        source.sendFailure(Component.literal("Claim succeeded but the server credential could not be saved. Check server file permissions."));
                         LOGGER.error("Unable to persist Popacraft server credential", error);
                     }
                 }))
                 .exceptionally(error -> {
-                    server.execute(() -> source.sendError(Component.literal("Unable to reach Popacraft API. Try again later.")));
+                    server.execute(() -> source.sendFailure(Component.literal("Unable to reach Popacraft API. Try again later.")));
                     LOGGER.warn("Popacraft claim request failed: {}", error.getClass().getSimpleName());
                     return null;
                 });
