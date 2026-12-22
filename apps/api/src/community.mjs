@@ -219,14 +219,14 @@ async function serverDetail(env,id) {
   return reply({server:s,resources:resources.results??[]});
 }
 async function updateServerSettings(request,env,me,id) {
-  const server=await env.DB.prepare("SELECT id,directory_enabled,server_address FROM servers WHERE id=? AND owner_id=? AND status='active'").bind(id,me.id).first();if(!server)return reply({error:"SERVER_NOT_FOUND"},404);
+  const server=await env.DB.prepare("SELECT id FROM servers WHERE id=? AND owner_id=? AND status='active'").bind(id,me.id).first();if(!server)return reply({error:"SERVER_NOT_FOUND"},404);
   const p=await body(request);if(p.error)return reply({error:"INVALID_REQUEST",message:p.error},400);const v=p.value;
   for(const key of ["directoryEnabled","resourcesEnabled","rewardsEnabled","joinBroadcastEnabled"])if(v[key]!==undefined&&typeof v[key]!=="boolean")return reply({error:"INVALID_SETTING",field:key},400);
   const cover=v.coverUrl===undefined?null:validHttps(v.coverUrl),website=v.websiteUrl===undefined?null:validHttps(v.websiteUrl),qq=v.qqGroup===undefined?null:String(v.qqGroup??"").trim(),desc=v.description===undefined?null:String(v.description??"").trim(),address=v.serverAddress===undefined?null:String(v.serverAddress??"").trim(),version=v.gameVersion===undefined?null:String(v.gameVersion??"").trim(),loader=v.loader===undefined?null:String(v.loader??"").trim().toLowerCase(),region=v.region===undefined?null:String(v.region??"").trim(),tags=v.tags===undefined?null:v.tags;
   if(cover===undefined||website===undefined||(qq!==null&&(qq.length>100||/[\u0000-\u001f]/.test(qq)))||(desc!==null&&desc.length>500)||(address!==null&&(address.length>253||/[\u0000-\u0020]/.test(address)))||(version!==null&&version.length>40)||(region!==null&&region.length>40)||(loader!==null&&!["fabric","forge","neoforge","vanilla","other"].includes(loader))||(tags!==null&&(!Array.isArray(tags)||tags.length>12||tags.some(t=>typeof t!=="string"||!t.trim()||t.length>24))))return reply({error:"INVALID_SERVER_DIRECTORY_FIELDS"},400);
   const listing=v.listingState===undefined?null:String(v.listingState);if(listing!==null&&!["draft","published"].includes(listing))return reply({error:"INVALID_LISTING_STATE"},400);
-  if(listing==="published"&&!(v.directoryEnabled??!!server.directory_enabled))return reply({error:"DIRECTORY_DISABLED"},400);
-  if(listing==="published"&&!String(address===null?server.server_address:address??"").trim())return reply({error:"SERVER_ADDRESS_REQUIRED"},400);
+  if(listing==="published"&&v.directoryEnabled===false)return reply({error:"DIRECTORY_DISABLED"},400);
+  if(listing==="published"&&address===null){const old=await env.DB.prepare("SELECT server_address FROM servers WHERE id=?").bind(id).first();if(!old?.server_address)return reply({error:"SERVER_ADDRESS_REQUIRED"},400);}
   const now=Date.now();
   await env.DB.prepare("UPDATE servers SET directory_enabled=COALESCE(?,directory_enabled),resources_enabled=COALESCE(?,resources_enabled),rewards_enabled=COALESCE(?,rewards_enabled),join_broadcast_enabled=COALESCE(?,join_broadcast_enabled),cover_url=CASE WHEN ?=1 THEN ? ELSE cover_url END,website_url=CASE WHEN ?=1 THEN ? ELSE website_url END,qq_group=CASE WHEN ?=1 THEN ? ELSE qq_group END,directory_description=COALESCE(?,directory_description),server_address=COALESCE(?,server_address),game_version=COALESCE(?,game_version),loader=COALESCE(?,loader),region=COALESCE(?,region),tags_json=COALESCE(?,tags_json),listing_state=COALESCE(?,listing_state),updated_at=? WHERE id=?")
     .bind(v.directoryEnabled??null,v.resourcesEnabled??null,v.rewardsEnabled??null,v.joinBroadcastEnabled??null,v.coverUrl===undefined?0:1,cover,v.websiteUrl===undefined?0:1,website,v.qqGroup===undefined?0:1,qq,desc,address,version,loader,region,tags===null?null:JSON.stringify(tags.map(t=>t.trim().toLowerCase())),listing,now,id).run();
@@ -293,7 +293,7 @@ export async function handleCommunity(request,env,url) {
   if(method==="GET"&&(path==="/"||path==="/portal"))return null;
   if(method==="GET"&&path==="/v1/servers")return listServers(request,env);
   const detail=/^\/v1\/servers\/([0-9a-f-]{36})$/.exec(path);if(method==="GET"&&detail)return serverDetail(env,detail[1]);
-  const needsAuth=path.startsWith("/v1/me/")||path.startsWith("/v1/friends")||path.startsWith("/v1/blocks")||path.startsWith("/v1/conversations")||path.startsWith("/v1/messages")||path.startsWith("/v1/feed")||path.startsWith("/v1/posts")||path.startsWith("/v1/presence")||path.startsWith("/v1/moderation")||path.startsWith("/v1/moderation-appeals")||(path.startsWith("/v1/servers/")&&(path.endsWith("/settings")&&(method==="GET"||method==="PATCH")||path.endsWith("/report")&&method==="POST"));
+  const needsAuth=path.startsWith("/v1/me/")||path.startsWith("/v1/friends")||path.startsWith("/v1/blocks")||path.startsWith("/v1/conversations")||path.startsWith("/v1/messages")||path.startsWith("/v1/feed")||path.startsWith("/v1/posts")||path.startsWith("/v1/presence")||path.startsWith("/v1/moderation")||path.startsWith("/v1/moderation-appeals")||(path.startsWith("/v1/servers/")&&(method==="PATCH"||path.endsWith("/report")&&method==="POST"));
   const me=token(request)?await account(request,env):null;
   if(needsAuth&&!me)return reply({error:"UNAUTHORIZED"},401);
   if(method==="GET"&&path==="/v1/me/privacy")return reply({privacy:await privacy(env,me.id)});
@@ -334,7 +334,7 @@ export async function handleCommunity(request,env,url) {
   const serverReport=/^\/v1\/servers\/([0-9a-f-]{36})\/report$/.exec(path);if(method==="POST"&&serverReport)return reportServer(request,env,me,serverReport[1]);
   if(method==="POST"&&path==="/v1/moderation-appeals")return createAppeal(request,env,me);
   if(path==="/v1/moderation/appeals"&&method==="GET")return (await isModerator(env,me.id))?appealsQueue(env):reply({error:"FORBIDDEN"},403);
-  const appealRoute=/^\/v1\/moderation\/appeals\/([0-9a-f-]{36})$/.exec(path);if(method==="PATCH"&&appealRoute)return (await isModerator(env,me.id))?resolveAppeal(request,env,me,appealRoute[1]):reply({error:"FORBIDDEN"},403);
+  const appealRoute=/^\\/v1\\/moderation\\/appeals\\/([0-9a-f-]{36})$/.exec(path);if(method==="PATCH"&&appealRoute)return (await isModerator(env,me.id))?resolveAppeal(request,env,me,appealRoute[1]):reply({error:"FORBIDDEN"},403);
   if(path==="/v1/moderation/server-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"servers"):reply({error:"FORBIDDEN"},403);
   if(path==="/v1/moderation/message-reports"&&method==="GET")return (await isModerator(env,me.id))?moderationQueue(env,"messages"):reply({error:"FORBIDDEN"},403);
   const serverModeration=/^\/v1\/moderation\/server-reports\/([0-9a-f-]{36})$/.exec(path);if(serverModeration&&method==="PATCH")return (await isModerator(env,me.id))?moderate(request,env,me,"server",serverModeration[1]):reply({error:"FORBIDDEN"},403);
