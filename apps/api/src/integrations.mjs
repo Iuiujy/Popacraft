@@ -74,7 +74,8 @@ async function finishMinecraftLogin(request,env,state,code){
     const pr=await fetch("https://api.minecraftservices.com/minecraft/profile",{headers:{authorization:"Bearer "+mc.access_token,accept:"application/json"}});
     const profile=await pr.json();if(!pr.ok||!/^[0-9a-f]{32}$/i.test(profile.id??"")||typeof profile.name!=="string")return redirect(request,"java_profile_missing");
     const subject=profile.id.toLowerCase();
-    let identity=await env.DB.prepare("SELECT account_id FROM external_identities WHERE provider='minecraft_java' AND subject_id=?").bind(subject).first();
+    let identity=await env.DB.prepare("SELECT e.account_id,a.auth_method FROM external_identities e JOIN accounts a ON a.id=e.account_id WHERE e.provider='minecraft_java' AND e.subject_id=?").bind(subject).first();
+    if(identity&&identity.auth_method!=="minecraft")return redirect(request,"offline_account_not_linkable");
     let accountId=identity?.account_id;
     if(!accountId){
       const now=Date.now(),id=crypto.randomUUID(),base=profile.name.replace(/[^A-Za-z0-9_]/g,"_").slice(0,12)||"Player";
