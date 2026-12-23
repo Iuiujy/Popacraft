@@ -7,9 +7,9 @@ The first Popa backend slice is a Cloudflare Worker-compatible module backed by 
 | Method | Route | Purpose |
 | --- | --- | --- |
 | GET | /health | Health check |
-| POST | /v1/auth/register | Create an unverified account and queue a verification email |
-| POST | /v1/auth/verify-email | Verify an email using a one-time token |
-| POST | /v1/auth/login | Create a 30-day bearer session |
+| POST | /v1/auth/register | Create an offline username/password account and issue a session immediately (no email) |
+| POST | /v1/auth/verify-email | Retired; returns 410 EMAIL_AUTH_DISABLED |
+| POST | /v1/auth/login | Sign in with offline username/password (legacy email identifier accepted only for existing accounts) |
 | POST | /v1/auth/logout | Revoke the current session |
 | GET | /v1/me | Read the authenticated account profile |
 | GET/PATCH | /v1/me/profile | Read/update display name and bio; avatar is skin-derived |
