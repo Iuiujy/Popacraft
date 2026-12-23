@@ -15,7 +15,7 @@
 - 未安装/未启用服务端组件时，客户端进入明确标注的受限模式。
 
 ## 仓库状态
-当前处于 **Step 3 / Step 4 集成验收阶段**。Popa API、Tapa 社交 API、Sipa 门户、Pepa 目录和 Fabric 客户端入口已进入实现与 CI 验证。Cloudflare D1 与 Workers 已在 Free 资源范围内建立/部署；PR #2、PR #3 均保持 Draft，未自动合并。
+当前处于 **Step 5 最终收尾与发布验收**。Step 3/4 的 Popa、Tapa、Sipa、Pepa 功能已进入集成；Step 5 将账号入口收敛为 Microsoft / Minecraft Java 正版登录与无邮箱离线凭证注册。
 
 ## 计划
 见 [五步路线图](docs/ROADMAP.md)、[产品规格](docs/PRODUCT_SPEC.md) 与 [架构决策](docs/ARCHITECTURE.md)。
@@ -40,8 +40,8 @@
 - Worker：`https://popacraft-api.2196525070.workers.dev`
 - D1：Popacraft 主数据库；迁移 0001–0009 已应用，当前数据库约 428 KiB。
 - Workers Free + D1 Free；没有升级付费计划，没有启用 R2。
-- 邮件验证 outbox 已 AES-GCM 加密并有定时投递适配器；真实邮件送达仍需 Resend API key 与已验证发件地址。
-- Microsoft / Xbox / Minecraft Java 授权流程已实现 PKCE 与账号绑定；正式启用仍需注册 Microsoft 公共客户端并配置 Client ID。
+- 账号不再依赖邮箱：离线账号只使用用户名和密码；忘记密码无法找回。Microsoft / Minecraft Java 正版账号通过 OAuth 登录。邮件验证流程已从新注册入口移除。
+- Microsoft / Xbox / Minecraft Java 正版登录使用 PKCE；正式启用仍需注册 Microsoft 公共客户端并配置 Client ID。离线账号不支持绑定、迁移或找回。
 
 ## License
 尚未决定。发布前需明确代码许可证、商标/品牌使用规则与第三方依赖许可。
