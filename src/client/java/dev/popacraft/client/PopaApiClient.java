@@ -66,13 +66,24 @@ public final class PopaApiClient {
         }).exceptionally(error -> { status = "无法连接 Popacraft API"; return null; });
     }
 
-    public static void login(String email, String password) {
+    public static void login(String username, String password) {
         socialStatus = "正在登录…";
-        JsonObject body = new JsonObject(); body.addProperty("email",email); body.addProperty("password",password);
+        JsonObject body = new JsonObject(); body.addProperty("username",username); body.addProperty("password",password);
         send("POST","/v1/auth/login",body,false).thenAccept(result -> {
             if(result.error!=null){socialStatus=result.error;return;}
             token=value(result.json,"token","");
             if(token.isEmpty()){socialStatus="登录响应无效";return;}
+            loadProfileAndSocial();
+        });
+    }
+
+    public static void registerOffline(String username, String password) {
+        socialStatus = "正在创建离线账号…";
+        JsonObject body = new JsonObject(); body.addProperty("username", username); body.addProperty("password", password);
+        send("POST", "/v1/auth/register", body, false).thenAccept(result -> {
+            if (result.error != null) { socialStatus = result.error; return; }
+            token = value(result.json, "token", "");
+            if (token.isEmpty()) { socialStatus = "注册响应无效"; return; }
             loadProfileAndSocial();
         });
     }
