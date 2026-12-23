@@ -121,7 +121,7 @@ test("offline registration creates a password-only account and immediate session
       return {
         bind(...values) { args = values; return this; },
         async first() {
-          if (sql.startsWith("INSERT INTO api_rate_limits")) return null;
+          if (sql.startsWith("INSERT INTO api_rate_limits")) return { request_count: 1 };
           if (sql.startsWith("SELECT id,password_hash FROM accounts")) {
             return account && (args[0].toLowerCase() === account.username.toLowerCase() || args[1] === account.email)
               ? { id: account.id, password_hash: account.password_hash } : null;
@@ -161,7 +161,7 @@ test("offline login authenticates by username and does not require email", async
       return {
         bind(...values) { args = values; return this; },
         async first() {
-          if (sql.startsWith("INSERT INTO api_rate_limits")) return null;
+          if (sql.startsWith("INSERT INTO api_rate_limits")) return { request_count: 1 };
           if (sql.startsWith("SELECT id,password_hash FROM accounts")) {
             return account && args[0].toLowerCase() === account.username.toLowerCase()
               ? { id: account.id, password_hash: account.password_hash } : null;
