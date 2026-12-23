@@ -21,7 +21,7 @@
 2. Build the remapped Fabric JAR with Gradle on Java 21.
 3. Apply migration 0010 to production D1.
 4. Deploy Worker code and verify /health and Sipa /.
-5. Configure Microsoft Web app registration and exact redirect URI.
+5. Register a Microsoft Entra Web app for personal Microsoft accounts and add the exact redirect URI.
 6. Test a new offline account, repeat login, wrong password, duplicate username, and lost-password messaging.
 7. Test Microsoft login with an account that owns Minecraft Java; test first-time account provisioning and repeat login.
 8. Test the Fabric client in Minecraft 1.21.11 with Fabric Loader and Fabric API.
@@ -29,7 +29,7 @@
 10. Review the final JAR, release notes, third-party licenses, and project license before public distribution.
 
 ## Manual prerequisites / known limits
-- Microsoft Entra app registration is external and must be completed by the project owner. Configure it as a confidential Web client and add the exact redirect URI from apps/api/wrangler.toml. Put the application ID into Worker variable MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET.
+- Microsoft Entra app registration is external and must be completed by the project owner. Select personal Microsoft accounts, add the Web platform redirect URI exactly as shown in apps/api/wrangler.toml, and create a client secret. Set MICROSOFT_CLIENT_ID as a Worker plain-text variable and store the secret value as Worker Secret MICROSOFT_CLIENT_SECRET. Never paste the secret into chat or commit it.
 - Microsoft account sign-in cannot be production-verified until that app registration is complete.
 - The project license is still undecided. Do not publish the source or binary under an assumed open-source license.
 - A moderator role must be granted through the documented controlled D1 administrative operation after the owner has an account.
