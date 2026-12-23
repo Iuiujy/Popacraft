@@ -16,5 +16,3 @@ migrations_dir = "migrations"
 PUBLIC_APP_URL = "https://popacraft-api.2196525070.workers.dev"
 MICROSOFT_REDIRECT_URI = "https://popacraft-api.2196525070.workers.dev/v1/auth/microsoft/callback"
 
-[triggers]
-crons = ["*/5 * * * *"]
