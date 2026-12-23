@@ -130,7 +130,7 @@ test("offline registration creates a password-only account and immediate session
         },
         async run() {
           if (sql.startsWith("INSERT INTO accounts")) {
-            account = { id: args[0], email: args[1], username: args[2], password_hash: args[3], auth_method: args[7] };
+            account = { id: args[0], email: args[1], username: args[2], password_hash: args[3], auth_method: "offline" };
           }
           return { meta: { changes: 1 } };
         }
