@@ -7,9 +7,9 @@ The first Popa backend slice is a Cloudflare Worker-compatible module backed by 
 | Method | Route | Purpose |
 | --- | --- | --- |
 | GET | /health | Health check |
-| POST | /v1/auth/register | Create an unverified account and queue a verification email |
-| POST | /v1/auth/verify-email | Verify an email using a one-time token |
-| POST | /v1/auth/login | Create a 30-day bearer session |
+| POST | /v1/auth/register | Create an offline username/password account and issue a session immediately (no email) |
+| POST | /v1/auth/verify-email | Retired; returns 410 EMAIL_AUTH_DISABLED |
+| POST | /v1/auth/login | Sign in with offline username/password (username only; no email login) |
 | POST | /v1/auth/logout | Revoke the current session |
 | GET | /v1/me | Read the authenticated account profile |
 | GET/PATCH | /v1/me/profile | Read/update display name and bio; avatar is skin-derived |
@@ -24,6 +24,52 @@ The first Popa backend slice is a Cloudflare Worker-compatible module backed by 
 | POST | /v1/servers/claims/complete | Redeem a claim and issue a server credential once |
 | POST | /v1/servers/credentials/rotate | Revoke prior server credentials and issue a replacement |
 | GET | /v1/server/me | Validate a server credential and return its identity/scopes |
+
+## Tapa / Sipa / Pepa routes
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET/PATCH | /v1/me/privacy | Read/update profile, online, last-seen, friend-request, and message visibility |
+| GET | /v1/friends | List friends plus incoming/outgoing requests |
+| POST | /v1/friends/requests | Send a friend request by account ID or username |
+| POST | /v1/friends/requests/:id/accept | Accept an incoming request |
+| POST | /v1/friends/requests/:id/decline | Decline an incoming request |
+| POST | /v1/friends/requests/:id/cancel | Cancel an outgoing request |
+| DELETE | /v1/friends/:accountId | Remove a friendship |
+| GET/POST | /v1/blocks | List or create directional blocks |
+| DELETE | /v1/blocks/:accountId | Unblock an account |
+| POST | /v1/conversations/direct | Create or reuse an allowed one-to-one conversation |
+| GET | /v1/conversations | List the current account's conversations and unread counts |
+| GET/POST | /v1/conversations/:id/messages | Paginated offline message history / send an idempotent message |
+| POST | /v1/conversations/:id/read | Update the current member's read cursor |
+| DELETE | /v1/messages/:id | Soft-delete the sender's own message |
+| POST | /v1/messages/:id/reports | Report a message |
+| POST | /v1/presence/heartbeat | Update the account's short-lived presence |
+| GET | /v1/presence/:accountId | Read presence subject to privacy rules |
+| GET | /v1/profiles/:accountIdOrUsername | Read a public/friends-visible profile |
+| GET/POST | /v1/feed, /v1/posts | Read the Tapa feed / publish a text-only post |
+| DELETE | /v1/posts/:id | Delete the author's own post |
+| POST | /v1/posts/:id/reports | Report a post |
+| GET | /v1/servers | Search public Pepa listings by query, version, loader, region, and tag |
+| GET | /v1/servers/:id | Read a published server listing and external resource links |
+| GET/PATCH | /v1/servers/:id/settings | Owner-only directory metadata, external links, and feature switches |
+| GET/POST/DELETE | /v1/me/server-favorites/:id | Add/remove a server favorite; GET collection at /v1/me/server-favorites |
+| POST | /v1/me/recent-servers/:id | Record a private, self-reported recent visit; GET collection at /v1/me/recent-servers |
+| POST | /v1/servers/:id/report | Report a published server; three open reports automatically move it to review |
+| GET | /v1/moderation/*-reports | Moderator-only report queues |
+| PATCH | /v1/moderation/*-reports/:id | Moderator review, dismissal, takedown, or message/post removal |
+| POST | /v1/moderation-appeals | Appeal a moderation action affecting the current account or owned content |
+| GET | /v1/moderation/appeals | Moderator-only appeal queue |
+| PATCH | /v1/moderation/appeals/:id | Moderator review/accept/reject of an appeal |
+
+### Social and discovery invariants
+- Blocks are checked in both directions for friend requests, conversations, and message access. Blocking removes an existing friendship and cancels pending requests.
+- Message and post bodies are bounded; message client nonces make retries idempotent. D1 stores messages for offline retrieval and pagination; it is not a realtime event bus.
+- Presence is a short-lived heartbeat with privacy-gated online and last-seen visibility.
+- Tapa feed posts are text-only. No image, avatar, attachment, or file upload exists.
+- Public server listings require a server claimed through the server-side component, owner-enabled directory visibility, and a published listing state.
+- Server covers and downloads are external HTTPS links; Popacraft does not fetch, proxy, cache, scan, or host those files.
+- Moderation roles are granted only through a controlled D1 administrative operation; there is no public role-grant API. Every moderation decision is written to moderation_actions. A successful appeal of a server suspension can restore the listing; deleted message/post bodies are not recoverable after removal, so appeals are review records rather than a content-restoration promise.
 
 ## Security properties
 
@@ -41,7 +87,7 @@ Migration `0002_api_rate_limits.sql` adds the persistent rate-limit buckets. Buc
 
 ## Email delivery boundary
 
-Registration encrypts one-time verification tokens with AES-GCM before storing them in D1. A scheduled Worker can deliver the outbox through the Resend HTTP API when RESEND_API_KEY and EMAIL_FROM are configured. Without those values, messages remain queued and are not reported as delivered. Never expose verification tokens in production responses. The OUTBOX_ENCRYPTION_KEY is a Worker secret; it is not committed to the repository.
+No email vendor or paid email service is configured. Registration creates an internal outbox item, but a delivery adapter must be added before a deployed service can send verification messages. Do not expose the token in production responses as a workaround.
 
 ## Free-first deployment policy
 
@@ -61,26 +107,44 @@ python3 -m unittest apps/api/test/schema_test.py
 node --check apps/api/src/index.mjs
 ```
 
-Wrangler configuration is included for the Workers Free + D1 Free deployment. The API and Sipa portal share one Worker origin. The Worker cron runs every five minutes and safely skips delivery until the Resend provider is configured.
+No Wrangler config is included yet. The project will use Cloudflare's currently recommended CLI workflow after the free account state and deployment method are confirmed.
 
 
 ## File and external-link policy
 Popacraft does not use R2 or any object-storage service. Player avatars are generated client-side from Minecraft skins; uploads are disabled. Server covers are HTTPS links hosted by the server owner. Resource and resource-pack entries store metadata plus external HTTPS URLs and optional QQ contact details. The API never fetches, proxies, caches, or scans linked files. The UI must show the destination domain and warn that downloads are supplied by the server owner.
 
-## Remaining Step 3 external integrations
-Microsoft account linking still requires registering an OAuth application and verifying the current official Microsoft/Minecraft authorization flow. Email delivery still requires a provider adapter; the internal outbox does not mean an email has been sent. Cloudflare resources remain uncreated and undeployed while deployment is paused.
+## Remaining external prerequisites
+Microsoft / Minecraft Java sign-in requires the owner to register a Microsoft Entra Web application for personal Microsoft accounts, configure the exact callback URI, and set MICROSOFT_CLIENT_ID plus MICROSOFT_CLIENT_SECRET in Worker variables/secrets. No email service is required.
 
 
-## Microsoft / Minecraft identity linking
-- Existing Popa accounts can start a Microsoft authorization-code + PKCE flow at GET /v1/auth/microsoft/start.
-- The callback exchanges the authorization code, performs Xbox Live and XSTS authentication, then requests the Minecraft Java profile.
-- Only the Minecraft Java profile UUID and display name are stored; Microsoft, Xbox, XSTS, and Minecraft access tokens are discarded.
-- No Microsoft password is collected. A Microsoft public-client application registration is required before the flow can run.
-- Configure MICROSOFT_CLIENT_ID as a Worker variable and use the configured MICROSOFT_REDIRECT_URI. The callback is bound to a short-lived, one-use state and PKCE verifier.
-- GET /v1/me/identities lists linked identities; DELETE /v1/me/identities/minecraft unlinks the current account.
+## Microsoft / Minecraft Java sign-in
+- GET/POST /v1/auth/minecraft/start begins Microsoft authorization-code + PKCE sign-in.
+- The callback validates Xbox Live, XSTS, and the Minecraft Java profile; first-time Java players receive a Popa account automatically.
+- Only the Minecraft Java UUID and profile name are persisted; upstream access tokens are discarded.
+- Register a Microsoft Entra application for personal Microsoft accounts and add a Web platform redirect URI exactly matching the value in wrangler.toml.
+- Create a client secret. Configure MICROSOFT_CLIENT_ID as a Worker plain-text variable and MICROSOFT_CLIENT_SECRET as a Worker Secret. Never commit or share the secret.
+- A two-minute, one-use login ticket is exchanged at POST /v1/auth/minecraft/complete for a Popa session.
+- Legacy account-linking routes are disabled; offline accounts cannot bind a Microsoft identity.
 
-## Deployment secrets and external prerequisites
-- Required for encrypted email queueing: OUTBOX_ENCRYPTION_KEY (base64-encoded 32-byte AES key, Worker secret).
-- Required for actual email delivery: RESEND_API_KEY (Worker secret) and EMAIL_FROM (verified sender address variable).
-- Required for Microsoft linking: MICROSOFT_CLIENT_ID (public client application ID variable). Register the exact redirect URI shown in wrangler.toml and enable XboxLive.signin.
-- The repository contains no secret values. If an email provider or OAuth application is not configured, the related operation fails closed with an explicit status.
+## Encrypted email delivery
+- Verification tokens are AES-GCM encrypted before being stored in the D1 outbox.
+- A Worker scheduled event polls the outbox every five minutes and uses Resend only when RESEND_API_KEY and EMAIL_FROM are configured.
+- Without provider credentials, queued messages are not marked delivered. Registration returns an explicit provider-not-configured state.
+- OUTBOX_ENCRYPTION_KEY is a base64-encoded 32-byte Worker secret. RESEND_API_KEY is also a Worker secret. EMAIL_FROM must be a verified sender address.
+- The repository contains no secret values. No email is claimed to have been sent unless the provider confirms success.
+
+## Free-plan capacity behavior
+- D1 and Workers are configured without R2 or other object storage.
+- The Worker returns SERVICE_BUSY with Retry-After for recognized D1 quota/busy failures and does not auto-upgrade or retry in a quota-amplifying loop.
+- Workers Free daily request limits and D1 read/write/storage quotas still apply. The UI displays service-busy errors; no paid-plan upgrade is triggered.
+
+
+## Initial moderator bootstrap
+There is deliberately no public role-grant endpoint. After the owner has registered and verified a Popa account, grant the first administrator through an authenticated Cloudflare D1 administrative SQL operation, substituting the verified account ID and a current Unix-millisecond timestamp:
+
+```sql
+INSERT INTO account_roles (account_id, role, created_at)
+VALUES ('<verified-account-id>', 'administrator', <unix-ms-now>);
+```
+
+Do not grant moderator roles based on a username supplied by a client. Record the operator and reason in the project operations log. Remove the role with a separate reviewed D1 operation if access must be revoked.
