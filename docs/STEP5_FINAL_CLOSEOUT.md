@@ -37,8 +37,8 @@
 - Offline account loss is irreversible by design; support cannot reset the password or transfer the account.
 
 ## Final CI evidence
-- Workflow run: 51289394710 (push), conclusion: success.
-- Commit: c3881f475cedafa381172485d2fd4227e481be4d.
+- Workflow run: 51289803027 (push), conclusion: success.
+- Commit: b962584fe9ef38d8b17fcbc3882d67281e319a17.
 - API route tests and migration/schema tests passed; Gradle Java 21 build and JAR artifact upload passed.
 - Final remapped binary: popacraft-0.1.0.jar, 29,876 bytes.
 - SHA-256: 50137ee6c82199840d6ef0d31ed390638fd976a41f55f31b3d3a1718dc1248e3.
