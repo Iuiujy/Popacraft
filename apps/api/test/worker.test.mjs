@@ -112,3 +112,88 @@ test("email verification endpoint is retired", async () => {
   assert.equal(response.status, 410);
   assert.equal((await response.json()).error, "EMAIL_AUTH_DISABLED");
 });
+
+test("offline registration creates a password-only account and immediate session", async () => {
+  let account = null;
+  const DB = {
+    prepare(sql) {
+      let args = [];
+      return {
+        bind(...values) { args = values; return this; },
+        async first() {
+          if (sql.startsWith("INSERT INTO api_rate_limits")) return null;
+          if (sql.startsWith("SELECT id,password_hash FROM accounts")) {
+            return account && (args[0].toLowerCase() === account.username.toLowerCase() || args[1] === account.email)
+              ? { id: account.id, password_hash: account.password_hash } : null;
+          }
+          return null;
+        },
+        async run() {
+          if (sql.startsWith("INSERT INTO accounts")) {
+            account = { id: args[0], email: args[1], username: args[2], password_hash: args[3], auth_method: args[7] };
+          }
+          return { meta: { changes: 1 } };
+        }
+      };
+    }
+  };
+  const registered = await worker.fetch(new Request("https://api.popacraft.example/v1/auth/register", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "OfflineKid", password: "long-offline-password" })
+  }), { ...env, DB });
+  assert.equal(registered.status, 201);
+  const created = await registered.json();
+  assert.equal(created.authMethod, "offline");
+  assert.equal(created.recovery, "none");
+  assert.match(created.token, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(account.username, "OfflineKid");
+  assert.equal(account.auth_method, "offline");
+  assert.notEqual(account.password_hash, "long-offline-password");
+  assert.match(account.email, /\.invalid$/);
+  assert.equal(JSON.stringify(created).includes("@"), false);
+});
+
+test("offline login authenticates by username and does not require email", async () => {
+  let account = null;
+  const DB = {
+    prepare(sql) {
+      let args = [];
+      return {
+        bind(...values) { args = values; return this; },
+        async first() {
+          if (sql.startsWith("INSERT INTO api_rate_limits")) return null;
+          if (sql.startsWith("SELECT id,password_hash FROM accounts")) {
+            return account && args[0].toLowerCase() === account.username.toLowerCase()
+              ? { id: account.id, password_hash: account.password_hash } : null;
+          }
+          return null;
+        },
+        async run() {
+          if (sql.startsWith("INSERT INTO accounts")) {
+            account = { id: args[0], email: args[1], username: args[2], password_hash: args[3] };
+          }
+          return { meta: { changes: 1 } };
+        }
+      };
+    }
+  };
+  const created = await worker.fetch(new Request("https://api.popacraft.example/v1/auth/register", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "OfflineKid", password: "long-offline-password" })
+  }), { ...env, DB });
+  assert.equal(created.status, 201);
+  const response = await worker.fetch(new Request("https://api.popacraft.example/v1/auth/login", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: "OfflineKid", password: "long-offline-password" })
+  }), { ...env, DB });
+  assert.equal(response.status, 200);
+  assert.match((await response.json()).token, /^[A-Za-z0-9_-]{43}$/);
+});
+
+test("legacy identity linking is rejected", async () => {
+  const response = await worker.fetch(new Request("https://api.popacraft.example/v1/auth/microsoft/start", {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}"
+  }), { ...env, DB: {} });
+  assert.equal(response.status, 410);
+  assert.equal((await response.json()).error, "IDENTITY_LINKING_DISABLED");
+});
