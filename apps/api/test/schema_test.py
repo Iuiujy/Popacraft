@@ -194,6 +194,17 @@ class PopaSchemaTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO moderation_appeals (id,action_id,account_id,reason,created_at) VALUES (?,?,?,?,?)", ("ap2", "act1", "alice", "Again", 3))
 
+    def test_step5_auth_modes_and_one_time_login_tickets(self):
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(accounts)").fetchall()}
+        self.assertIn("auth_method", columns)
+        self.db.execute("INSERT INTO accounts (id,email,username,password_hash,created_at,updated_at,auth_method) VALUES (?,?,?,?,?,?,?)",
+                        ("offline1","offline+offline1@accounts.popacraft.invalid","OfflineOne","hash",1,1,"offline"))
+        self.db.execute("INSERT INTO auth_login_tickets VALUES (?,?,?,?)", ("ticket-hash","offline1",1,2))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO auth_login_tickets VALUES (?,?,?,?)", ("ticket-hash","offline1",1,2))
+        self.db.execute("INSERT INTO minecraft_login_states VALUES (?,?,?,?)", ("state-hash","pkce-verifier",1,2))
+        self.assertEqual(self.db.execute("SELECT auth_method FROM accounts WHERE id='offline1'").fetchone()[0], "offline")
+
     def test_email_verified_is_boolean(self):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?)", ("a1","a@example.com","PlayerOne","hash",2,1,1))
