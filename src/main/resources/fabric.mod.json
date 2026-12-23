@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "popacraft",
+  "version": "${version}",
+  "name": "Popacraft",
+  "description": "A cross-server social and service hub for Minecraft.",
+  "authors": ["Popacraft contributors"],
+  "contact": { "sources": "https://github.com/Iuiujy/Popacraft" },
+  "license": "All-Rights-Reserved",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.popacraft.core.PopaCraft"],
+    "client": ["dev.popacraft.client.PopaCraftClient"]
+  },
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=21",
+    "fabric-api": ">=0.141.7"
+  }
+}
