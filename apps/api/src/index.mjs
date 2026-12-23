@@ -153,10 +153,10 @@ async function login(request, env) {
   if (await rateLimited(request, env, "login", 10, rateWindow)) return rateLimitResponse(rateWindow);
   const parsed = await readJson(request);
   if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
-  const identifier = String(parsed.value.username ?? parsed.value.identifier ?? parsed.value.email ?? "").trim();
+  const identifier = String(parsed.value.username ?? parsed.value.identifier ?? "").trim();
   const password = parsed.value.password;
   if (!identifier || identifier.length > 254 || typeof password !== "string" || password.length > 128) return json({ error: "INVALID_CREDENTIALS" }, 401);
-  const account = await env.DB.prepare("SELECT id,password_hash FROM accounts WHERE username=? COLLATE NOCASE OR email=?").bind(identifier, identifier.toLowerCase()).first();
+  const account = await env.DB.prepare("SELECT id,password_hash FROM accounts WHERE username=? COLLATE NOCASE").bind(identifier).first();
   if (!account || !(await verifyPassword(password, account.password_hash))) return json({ error: "INVALID_CREDENTIALS" }, 401);
   const token = randomToken(), sessionId = crypto.randomUUID(), now = Date.now(), expires = now + SESSION_TTL_MS;
   await env.DB.prepare("INSERT INTO auth_sessions (session_id,token_hash,account_id,created_at,expires_at) VALUES (?,?,?,?,?)")
