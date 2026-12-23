@@ -113,17 +113,18 @@ No Wrangler config is included yet. The project will use Cloudflare's currently 
 ## File and external-link policy
 Popacraft does not use R2 or any object-storage service. Player avatars are generated client-side from Minecraft skins; uploads are disabled. Server covers are HTTPS links hosted by the server owner. Resource and resource-pack entries store metadata plus external HTTPS URLs and optional QQ contact details. The API never fetches, proxies, caches, or scans linked files. The UI must show the destination domain and warn that downloads are supplied by the server owner.
 
-## Remaining Step 3 external integrations
-Microsoft account linking still requires registering an OAuth application and verifying the current official Microsoft/Minecraft authorization flow. Email delivery still requires a provider adapter; the internal outbox does not mean an email has been sent. Cloudflare resources remain uncreated and undeployed while deployment is paused.
+## Remaining external prerequisites
+Microsoft / Minecraft Java sign-in requires the owner to register a Microsoft Entra Web application for personal Microsoft accounts, configure the exact callback URI, and set MICROSOFT_CLIENT_ID plus MICROSOFT_CLIENT_SECRET in Worker variables/secrets. No email service is required.
 
 
-## Microsoft / Minecraft identity linking
-- Existing Popa accounts can start a Microsoft authorization-code + PKCE flow at GET /v1/auth/microsoft/start.
-- The callback exchanges the authorization code, performs Xbox Live and XSTS authentication, then requests the Minecraft Java profile.
-- Only the Minecraft Java profile UUID and display name are stored; Microsoft, Xbox, XSTS, and Minecraft access tokens are discarded.
-- No Microsoft password is collected. A Microsoft confidential Web client application registration is required before the flow can run.
-- Configure MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET as a Worker variable. The callback URI is defined in wrangler.toml and the OAuth flow is bound to a short-lived one-use state and PKCE verifier.
-- GET /v1/me/identities lists linked identities; DELETE /v1/me/identities/minecraft unlinks the current account.
+## Microsoft / Minecraft Java sign-in
+- GET/POST /v1/auth/minecraft/start begins Microsoft authorization-code + PKCE sign-in.
+- The callback validates Xbox Live, XSTS, and the Minecraft Java profile; first-time Java players receive a Popa account automatically.
+- Only the Minecraft Java UUID and profile name are persisted; upstream access tokens are discarded.
+- Register a Microsoft Entra application for personal Microsoft accounts and add a Web platform redirect URI exactly matching the value in wrangler.toml.
+- Create a client secret. Configure MICROSOFT_CLIENT_ID as a Worker plain-text variable and MICROSOFT_CLIENT_SECRET as a Worker Secret. Never commit or share the secret.
+- A two-minute, one-use login ticket is exchanged at POST /v1/auth/minecraft/complete for a Popa session.
+- Legacy account-linking routes are disabled; offline accounts cannot bind a Microsoft identity.
 
 ## Encrypted email delivery
 - Verification tokens are AES-GCM encrypted before being stored in the D1 outbox.
