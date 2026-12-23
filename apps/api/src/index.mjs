@@ -91,7 +91,7 @@ async function requireAccount(request, env) {
   const token = bearerToken(request);
   if (!token) return null;
   return env.DB.prepare(
-    "SELECT a.id, a.email, a.username, a.email_verified, a.created_at FROM auth_sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>?",
+    "SELECT a.id, a.email, a.username, a.email_verified, a.auth_method, a.created_at FROM auth_sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>?",
   ).bind(await sha256Hex(token), Date.now()).first();
 }
 async function requireServer(request, env) {
@@ -121,62 +121,43 @@ function rateLimitResponse(windowMs) {
 }
 async function register(request, env) {
   const rateWindow = 15 * 60 * 1000;
-  if (await rateLimited(request, env, "register", 5, rateWindow)) return rateLimitResponse(rateWindow);
+  if (await rateLimited(request, env, "offline-register", 5, rateWindow)) return rateLimitResponse(rateWindow);
   const parsed = await readJson(request);
   if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
-  const email = normalizeEmail(parsed.value.email);
   const username = String(parsed.value.username ?? "").trim();
   const password = parsed.value.password;
-  if (!isValidEmail(email) || !isValidUsername(username) || !isValidPassword(password)) {
-    return json({ error: "VALIDATION_FAILED", message: "Provide a valid email, a 3-16 character username, and a 12-128 character password." }, 400);
+  if (!isValidUsername(username) || !isValidPassword(password)) {
+    return json({ error: "VALIDATION_FAILED", message: "用户名需为 3–16 位英文字母、数字或下划线；密码需为 12–128 位。" }, 400);
   }
-  const id = crypto.randomUUID(), outboxId = crypto.randomUUID();
-  const token = randomToken(), now = Date.now(), expires = now + VERIFY_TTL_MS;
-  const encryptedPayload = await encryptOutboxToken(env, token);
-  if (!encryptedPayload) return json({ error: "EMAIL_ENCRYPTION_NOT_CONFIGURED", message: "Verification email encryption is not configured; registration is temporarily unavailable." }, 503);
+  const id = crypto.randomUUID(), now = Date.now();
+  // The reserved .invalid address satisfies the legacy NOT NULL schema; it is never used for mail.
+  const internalAddress = "offline+" + id + "@accounts.popacraft.invalid";
+  const passwordHash = await hashPassword(password);
   try {
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at) VALUES (?,?,?,?,0,?,?)")
-        .bind(id, email, username, await hashPassword(password), now, now),
-      env.DB.prepare("INSERT INTO email_verification_tokens (token_hash,account_id,expires_at,created_at) VALUES (?,?,?,?)")
-        .bind(await sha256Hex(token), id, expires, now),
-      env.DB.prepare("INSERT INTO email_outbox (id,account_id,recipient,template,payload_json,created_at,expires_at) VALUES (?,?,?,'verify_email',?,?,?)")
-        .bind(outboxId, id, email, encryptedPayload, now, expires),
-    ]);
+    await env.DB.prepare("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at,auth_method) VALUES (?,?,?,?,1,?,?, 'offline')")
+      .bind(id, internalAddress, username, passwordHash, now, now).run();
   } catch {
-    console.warn(JSON.stringify({ event: "account_registration_rejected", reason: "unique_constraint" }));
-    return json({ error: "ACCOUNT_UNAVAILABLE", message: "This email or username cannot be registered." }, 409);
+    return json({ error: "USERNAME_UNAVAILABLE", message: "这个用户名已被使用，请换一个。" }, 409);
   }
-  return json({ status: "verification_pending", emailDelivery: env.RESEND_API_KEY && env.EMAIL_FROM ? "queued" : "provider_not_configured", message: "Account created. Verification is queued; delivery requires a configured email provider." }, 202);
+  const token = randomToken(), sessionId = crypto.randomUUID(), expires = now + SESSION_TTL_MS;
+  await env.DB.prepare("INSERT INTO auth_sessions (session_id,token_hash,account_id,created_at,expires_at) VALUES (?,?,?,?,?)")
+    .bind(sessionId, await sha256Hex(token), id, now, expires).run();
+  return json({ status: "created", authMethod: "offline", username, token, tokenType: "Bearer", sessionId, expiresAt: expires,
+    recovery: "none", message: "离线账号已创建。请自行保存用户名和密码；忘记密码后无法找回，Popacraft 不收集邮箱。" }, 201);
 }
-async function verifyEmail(request, env) {
-  const rateWindow = 15 * 60 * 1000;
-  if (await rateLimited(request, env, "verify-email", 10, rateWindow)) return rateLimitResponse(rateWindow);
-  const parsed = await readJson(request);
-  if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
-  const token = String(parsed.value.token ?? "");
-  if (!/^[A-Za-z0-9_-]{40,64}$/.test(token)) return json({ error: "INVALID_OR_EXPIRED_TOKEN" }, 400);
-  const hash = await sha256Hex(token), now = Date.now();
-  // Conditional update + token deletion in one D1 batch prevents concurrent replay.
-  const result = await env.DB.batch([
-    env.DB.prepare("UPDATE accounts SET email_verified=1,updated_at=? WHERE id=(SELECT account_id FROM email_verification_tokens WHERE token_hash=? AND expires_at>?)")
-      .bind(now, hash, now),
-    env.DB.prepare("DELETE FROM email_outbox WHERE account_id=(SELECT account_id FROM email_verification_tokens WHERE token_hash=? AND expires_at>?) AND template='verify_email'").bind(hash, now),
-    env.DB.prepare("DELETE FROM email_verification_tokens WHERE token_hash=? AND expires_at>?").bind(hash, now),
-  ]);
-  if (!result?.[0]?.meta?.changes || !result?.[2]?.meta?.changes) return json({ error: "INVALID_OR_EXPIRED_TOKEN" }, 400);
-  return json({ status: "verified", message: "Email address verified. You can now sign in." });
+async function verifyEmail() {
+  return json({ error: "EMAIL_AUTH_DISABLED", message: "Popacraft 不再使用邮箱验证。请使用离线凭证或 Microsoft / Minecraft Java 正版登录。" }, 410);
 }
 async function login(request, env) {
   const rateWindow = 15 * 60 * 1000;
   if (await rateLimited(request, env, "login", 10, rateWindow)) return rateLimitResponse(rateWindow);
   const parsed = await readJson(request);
   if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
-  const email = normalizeEmail(parsed.value.email), password = parsed.value.password;
-  if (!isValidEmail(email) || typeof password !== "string" || password.length > 128) return json({ error: "INVALID_CREDENTIALS" }, 401);
-  const account = await env.DB.prepare("SELECT id,password_hash,email_verified FROM accounts WHERE email=?").bind(email).first();
+  const identifier = String(parsed.value.username ?? parsed.value.identifier ?? parsed.value.email ?? "").trim();
+  const password = parsed.value.password;
+  if (!identifier || identifier.length > 254 || typeof password !== "string" || password.length > 128) return json({ error: "INVALID_CREDENTIALS" }, 401);
+  const account = await env.DB.prepare("SELECT id,password_hash FROM accounts WHERE username=? COLLATE NOCASE OR email=?").bind(identifier, identifier.toLowerCase()).first();
   if (!account || !(await verifyPassword(password, account.password_hash))) return json({ error: "INVALID_CREDENTIALS" }, 401);
-  if (account.email_verified !== 1) return json({ error: "EMAIL_NOT_VERIFIED", message: "Verify your email before signing in." }, 403);
   const token = randomToken(), sessionId = crypto.randomUUID(), now = Date.now(), expires = now + SESSION_TTL_MS;
   await env.DB.prepare("INSERT INTO auth_sessions (session_id,token_hash,account_id,created_at,expires_at) VALUES (?,?,?,?,?)")
     .bind(sessionId, await sha256Hex(token), account.id, now, expires).run();
@@ -186,10 +167,10 @@ async function login(request, env) {
 async function getProfile(request, env) {
   const account = await requireAccount(request, env);
   if (!account) return json({ error: "UNAUTHORIZED" }, 401);
-  const row = await env.DB.prepare("SELECT id,username,display_name,bio,email_verified,created_at,updated_at FROM accounts WHERE id=?")
+  const row = await env.DB.prepare("SELECT id,username,display_name,bio,email_verified,auth_method,created_at,updated_at FROM accounts WHERE id=?")
     .bind(account.id).first();
   return json({ profile: { id: row.id, username: row.username, displayName: row.display_name ?? row.username,
-    bio: row.bio ?? "", emailVerified: row.email_verified === 1, createdAt: row.created_at,
+    bio: row.bio ?? "", emailVerified: row.auth_method === "minecraft", authMethod: row.auth_method, createdAt: row.created_at,
     updatedAt: row.updated_at, avatar: { source: "minecraft-skin", editableUpload: false } } });
 }
 async function updateProfile(request, env) {
@@ -302,7 +283,6 @@ async function createServerClaim(request, env) {
   if (await rateLimited(request, env, "server-claim-create", 10, rateWindow)) return rateLimitResponse(rateWindow);
   const account = await requireAccount(request, env);
   if (!account) return json({ error: "UNAUTHORIZED" }, 401);
-  if (account.email_verified !== 1) return json({ error: "EMAIL_NOT_VERIFIED" }, 403);
   const parsed = await readJson(request);
   if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
   const name = String(parsed.value.name ?? "").trim();
@@ -338,7 +318,6 @@ async function rotateServerCredential(request, env) {
   if (await rateLimited(request, env, "server-credential-rotate", 5, rateWindow)) return rateLimitResponse(rateWindow);
   const account = await requireAccount(request, env);
   if (!account) return json({ error: "UNAUTHORIZED" }, 401);
-  if (account.email_verified !== 1) return json({ error: "EMAIL_NOT_VERIFIED" }, 403);
   const parsed = await readJson(request);
   if (parsed.error) return json({ error: "INVALID_REQUEST", message: parsed.error }, 400);
   const serverId = String(parsed.value.serverId ?? "");
@@ -389,7 +368,7 @@ async function handle(request, env) {
   else if (sessionMatch && request.method === "DELETE") response = await revokeSessionById(request,env,sessionMatch[1]);
   else switch (route) {
     case "POST /v1/auth/register": response = await register(request, env); break;
-    case "POST /v1/auth/verify-email": response = await verifyEmail(request, env); break;
+    case "POST /v1/auth/verify-email": response = await verifyEmail(); break;
     case "POST /v1/auth/login": response = await login(request, env); break;
     case "POST /v1/auth/logout": response = await logout(request, env); break;
     case "GET /v1/me/profile": response = await getProfile(request,env); break;
