@@ -48,6 +48,72 @@ async function postJson(url,data){
   return value;
 }
 function redirect(request,code){const u=new URL("/",request.url);u.searchParams.set("minecraft",code);return Response.redirect(u.toString(),303);}
+async function minecraftLoginStart(request,env){
+  if(!env.MICROSOFT_CLIENT_ID||!env.MICROSOFT_REDIRECT_URI)return json({error:"MICROSOFT_OAUTH_NOT_CONFIGURED",message:"正版登录尚未配置 Microsoft 公共客户端。"},503);
+  const state=randomToken(),verifier=randomToken(),challenge=b64url(new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(verifier))));
+  const now=Date.now();
+  await env.DB.prepare("INSERT INTO minecraft_login_states (state_hash,code_verifier,created_at,expires_at) VALUES (?,?,?,?)").bind(await hash(state),verifier,now,now+600000).run();
+  const url=new URL("https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize");
+  url.search=new URLSearchParams({client_id:env.MICROSOFT_CLIENT_ID,response_type:"code",redirect_uri:env.MICROSOFT_REDIRECT_URI,response_mode:"query",scope:"XboxLive.signin offline_access",state,code_challenge:challenge,code_challenge_method:"S256"}).toString();
+  return request.method==="POST"?json({authorizationUrl:url.toString()}):Response.redirect(url.toString(),302);
+}
+async function finishMinecraftLogin(request,env,state,code){
+  const stateHash=await hash(state),record=await env.DB.prepare("SELECT code_verifier,expires_at FROM minecraft_login_states WHERE state_hash=?").bind(stateHash).first();
+  await env.DB.prepare("DELETE FROM minecraft_login_states WHERE state_hash=?").bind(stateHash).run();
+  if(!record||record.expires_at<=Date.now())return redirect(request,"login_expired");
+  try{
+    const form=new URLSearchParams({client_id:env.MICROSOFT_CLIENT_ID,grant_type:"authorization_code",code,redirect_uri:env.MICROSOFT_REDIRECT_URI,code_verifier:record.code_verifier,scope:"XboxLive.signin offline_access"});
+    const tokenResponse=await fetch("https://login.microsoftonline.com/consumers/oauth2/v2.0/token",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:form});
+    const ms=await tokenResponse.json();if(!tokenResponse.ok||!ms.access_token)return redirect(request,"oauth_failed");
+    const xbl=await postJson("https://user.auth.xboxlive.com/user/authenticate",{Properties:{AuthMethod:"RPS",SiteName:"user.auth.xboxlive.com",RpsTicket:"d="+ms.access_token},RelyingParty:"http://auth.xboxlive.com",TokenType:"JWT"});
+    const uhs=xbl.DisplayClaims?.xui?.[0]?.uhs;if(!xbl.Token||!uhs)return redirect(request,"xbox_failed");
+    const xsts=await postJson("https://xsts.auth.xboxlive.com/xsts/authorize",{Properties:{SandboxId:"RETAIL",UserTokens:[xbl.Token]},RelyingParty:"rp://api.minecraftservices.com/",TokenType:"JWT"});
+    if(!xsts.Token)return redirect(request,"xsts_failed");
+    const mc=await postJson("https://api.minecraftservices.com/authentication/login_with_xbox",{identityToken:"XBL3.0 x="+uhs+";"+xsts.Token});
+    if(!mc.access_token)return redirect(request,"minecraft_auth_failed");
+    const pr=await fetch("https://api.minecraftservices.com/minecraft/profile",{headers:{authorization:"Bearer "+mc.access_token,accept:"application/json"}});
+    const profile=await pr.json();if(!pr.ok||!/^[0-9a-f]{32}$/i.test(profile.id??"")||typeof profile.name!=="string")return redirect(request,"java_profile_missing");
+    const subject=profile.id.toLowerCase();
+    let identity=await env.DB.prepare("SELECT account_id FROM external_identities WHERE provider='minecraft_java' AND subject_id=?").bind(subject).first();
+    let accountId=identity?.account_id;
+    if(!accountId){
+      const now=Date.now(),id=crypto.randomUUID(),base=profile.name.replace(/[^A-Za-z0-9_]/g,"_").slice(0,12)||"Player";
+      let username="";
+      for(let n=0;n<20;n++){
+        const suffix=n===0?"":"_"+randomToken(3).slice(0,4);
+        const candidate=base.slice(0,16-suffix.length)+suffix;
+        const taken=await env.DB.prepare("SELECT id FROM accounts WHERE username=? COLLATE NOCASE").bind(candidate).first();
+        if(!taken){username=candidate;break;}
+      }
+      if(!username)return redirect(request,"username_unavailable");
+      try{
+        await env.DB.batch([
+          env.DB.prepare("INSERT INTO accounts (id,email,username,password_hash,email_verified,created_at,updated_at,auth_method) VALUES (?,?,?,?,1,?,?, 'minecraft')").bind(id,"minecraft+"+id+"@accounts.popacraft.invalid",username,"external-only$"+randomToken(),now,now),
+          env.DB.prepare("INSERT INTO external_identities (id,account_id,provider,subject_id,display_name,linked_at) VALUES (?,?, 'minecraft_java',?,?,?)").bind(crypto.randomUUID(),id,subject,profile.name,now)
+        ]);
+        accountId=id;
+      }catch{
+        identity=await env.DB.prepare("SELECT account_id FROM external_identities WHERE provider='minecraft_java' AND subject_id=?").bind(subject).first();
+        if(!identity)return redirect(request,"account_create_failed");
+        accountId=identity.account_id;
+      }
+    }
+    const ticket=randomToken(),now=Date.now();
+    await env.DB.prepare("INSERT INTO auth_login_tickets (token_hash,account_id,created_at,expires_at) VALUES (?,?,?,?)").bind(await hash(ticket),accountId,now,now+120000).run();
+    const target=new URL("/",request.url);target.hash="ticket="+encodeURIComponent(ticket);
+    return Response.redirect(target.toString(),303);
+  }catch{return redirect(request,"login_failed");}
+}
+async function completeMinecraftLogin(request,env){
+  let body={};try{body=await request.json()}catch{return json({error:"INVALID_REQUEST"},400)}
+  const ticket=String(body.ticket??"");
+  if(!/^[A-Za-z0-9_-]{40,64}$/.test(ticket))return json({error:"INVALID_OR_EXPIRED_TICKET"},400);
+  const row=await env.DB.prepare("DELETE FROM auth_login_tickets WHERE token_hash=? AND expires_at>? RETURNING account_id").bind(await hash(ticket),Date.now()).first();
+  if(!row)return json({error:"INVALID_OR_EXPIRED_TICKET"},400);
+  const token=randomToken(),sessionId=crypto.randomUUID(),now=Date.now(),expires=now+30*24*60*60*1000;
+  await env.DB.prepare("INSERT INTO auth_sessions (session_id,token_hash,account_id,created_at,expires_at) VALUES (?,?,?,?,?)").bind(sessionId,await hash(token),row.account_id,now,expires).run();
+  return json({token,tokenType:"Bearer",sessionId,expiresAt:expires,authMethod:"minecraft"});
+}
 async function microsoftStart(request,env){
   const account=await currentAccount(request,env);if(!account)return json({error:"UNAUTHORIZED"},401);
   if(!env.MICROSOFT_CLIENT_ID||!env.MICROSOFT_REDIRECT_URI)return json({error:"MICROSOFT_OAUTH_NOT_CONFIGURED",message:"Register a Microsoft public client application and configure its client ID and redirect URI first."},503);
@@ -62,6 +128,8 @@ async function microsoftStart(request,env){
 async function microsoftCallback(request,env){
   const u=new URL(request.url),state=u.searchParams.get("state"),code=u.searchParams.get("code");
   if(!state||!code||!env.MICROSOFT_CLIENT_ID||!env.MICROSOFT_REDIRECT_URI)return redirect(request,"error");
+  const loginState=await env.DB.prepare("SELECT code_verifier FROM minecraft_login_states WHERE state_hash=?").bind(await hash(state)).first();
+  if(loginState)return finishMinecraftLogin(request,env,state,code);
   const stateHash=await hash(state),record=await env.DB.prepare("SELECT account_id,code_verifier,expires_at FROM oauth_states WHERE state_hash=? AND provider='microsoft_minecraft'").bind(stateHash).first();
   await env.DB.prepare("DELETE FROM oauth_states WHERE state_hash=?").bind(stateHash).run();
   if(!record||record.expires_at<=Date.now())return redirect(request,"expired");
@@ -87,6 +155,8 @@ async function microsoftCallback(request,env){
 }
 export async function handleIntegrations(request,env,url){
   const path=url.pathname,method=request.method;
+  if((method==="GET"||method==="POST")&&path==="/v1/auth/minecraft/start")return minecraftLoginStart(request,env);
+  if(method==="POST"&&path==="/v1/auth/minecraft/complete")return completeMinecraftLogin(request,env);
   if((method==="GET"||method==="POST")&&path==="/v1/auth/microsoft/start")return microsoftStart(request,env);
   if(method==="GET"&&path==="/v1/auth/microsoft/callback")return microsoftCallback(request,env);
   if(path==="/v1/me/identities"&&method==="GET"){
