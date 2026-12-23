@@ -6,15 +6,12 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.Style;
-import net.minecraft.util.FormattedCharSequence;
 
 import java.util.List;
 
 public final class PopaSocialScreen extends Screen {
     private final Screen parent;
-    private EditBox username;
-    private EditBox password;
+    private EditBox nickname;
     private EditBox friendTarget;
     private EditBox message;
 
@@ -25,78 +22,79 @@ public final class PopaSocialScreen extends Screen {
 
     @Override
     protected void init() {
-        username = new EditBox(this.font, 18, 48, 190, 20, Component.literal("Username"));
-        username.setMaxLength(16);
-        username.setHint(Component.literal("Username"));
-        password = new EditBox(this.font, 216, 48, 190, 20, Component.literal("Password"));
-        password.setMaxLength(128);
-        password.setHint(Component.literal("Password"));
-        password.addFormatter((value, index) -> FormattedCharSequence.forward("*".repeat(value.length()), Style.EMPTY));
-        this.addRenderableWidget(username);
-        this.addRenderableWidget(password);
-        this.addRenderableWidget(Button.builder(Component.literal("Sign in"), button -> {
-            PopaApiClient.login(username.getValue(), password.getValue());
-            password.setValue("");
-        }).bounds(414, 48, 78, 20).build());
-        this.addRenderableWidget(Button.builder(Component.literal("Register"), button -> {
-            PopaApiClient.registerOffline(username.getValue(), password.getValue());
-            password.setValue("");
-        }).bounds(496, 48, 78, 20).build());
-        this.addRenderableWidget(Button.builder(Component.literal("Refresh"), button -> PopaApiClient.refreshSocial())
-                .bounds(578, 48, 82, 20).build());
-        this.addRenderableWidget(Button.builder(Component.literal("Sign out"), button -> PopaApiClient.logout())
-                .bounds(594, 72, 82, 20).build());
+        int inputWidth = Math.min(220, Math.max(120, this.width - 310));
+        nickname = new EditBox(this.font, 18, 48, inputWidth, 20, Component.literal("Guest Nickname"));
+        nickname.setMaxLength(32);
+        nickname.setHint(Component.literal("游客昵称（可选，留空自动生成）"));
+        this.addRenderableWidget(nickname);
 
-        friendTarget = new EditBox(this.font, 18, 90, 210, 20, Component.literal("Username or account ID"));
+        int bx = 18 + inputWidth + 8;
+        this.addRenderableWidget(Button.builder(Component.literal("游客进入"), button ->
+                PopaApiClient.guestLogin(nickname.getValue()))
+                .bounds(bx, 48, 86, 20).build());
+        this.addRenderableWidget(Button.builder(Component.literal("刷新"), button ->
+                PopaApiClient.refreshSocial())
+                .bounds(bx + 92, 48, 60, 20).build());
+        this.addRenderableWidget(Button.builder(Component.literal("退出"), button ->
+                PopaApiClient.logout())
+                .bounds(bx + 158, 48, 60, 20).build());
+
+        friendTarget = new EditBox(this.font, 18, 84, Math.min(220, Math.max(120, this.width - 250)), 20, Component.literal("Username or account ID"));
         friendTarget.setMaxLength(64);
-        friendTarget.setHint(Component.literal("Username or account ID"));
+        friendTarget.setHint(Component.literal("输入用户名或账号 ID"));
         this.addRenderableWidget(friendTarget);
-        this.addRenderableWidget(Button.builder(Component.literal("Add friend"), button -> {
-            if (!friendTarget.getValue().isBlank()) PopaApiClient.sendFriendRequest(friendTarget.getValue().trim());
-        }).bounds(236, 90, 100, 20).build());
-        this.addRenderableWidget(Button.builder(Component.literal("Start DM"), button -> {
-            if (!friendTarget.getValue().isBlank()) PopaApiClient.openConversation(friendTarget.getValue().trim());
-        }).bounds(344, 90, 100, 20).build());
+        int fx = 18 + friendTarget.getWidth() + 8;
+        this.addRenderableWidget(Button.builder(Component.literal("加好友"), button -> {
+            if (!friendTarget.getValue().isBlank()) {
+                PopaApiClient.sendFriendRequest(friendTarget.getValue().trim());
+            }
+        }).bounds(fx, 84, 72, 20).build());
+        this.addRenderableWidget(Button.builder(Component.literal("发起私聊"), button -> {
+            if (!friendTarget.getValue().isBlank()) {
+                PopaApiClient.openConversation(friendTarget.getValue().trim());
+            }
+        }).bounds(fx + 78, 84, 80, 20).build());
 
-        message = new EditBox(this.font, 230, this.height - 52, Math.max(180, this.width - 340), 20, Component.literal("Message"));
+        message = new EditBox(this.font, 230, this.height - 52, Math.max(140, this.width - 336), 20, Component.literal("Message"));
         message.setMaxLength(2000);
-        message.setHint(Component.literal("Write a message…"));
+        message.setHint(Component.literal("输入私聊消息…"));
         this.addRenderableWidget(message);
-        this.addRenderableWidget(Button.builder(Component.literal("Send"), button -> {
+        this.addRenderableWidget(Button.builder(Component.literal("发送"), button -> {
             if (!message.getValue().isBlank()) {
                 PopaApiClient.sendMessage(message.getValue());
                 message.setValue("");
             }
-        }).bounds(this.width - 100, this.height - 52, 78, 20).build());
-        this.addRenderableWidget(Button.builder(Component.literal("Back"), button -> this.minecraft.setScreen(parent))
+        }).bounds(this.width - 98, this.height - 52, 80, 20).build());
+        this.addRenderableWidget(Button.builder(Component.literal("返回"), button ->
+                this.minecraft.setScreen(parent))
                 .bounds(18, this.height - 28, 78, 20).build());
     }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
         this.renderBackground(graphics, mouseX, mouseY, delta);
-        graphics.drawCenteredString(this.font, "TAPA · FRIENDS & OFFLINE MESSAGES", this.width / 2, 16, 0xFFFFFF);
+        graphics.drawCenteredString(this.font, "TAPA · 游客社交与离线私聊", this.width / 2, 14, 0xFFFFFF);
         graphics.drawString(this.font, PopaApiClient.getSocialStatus(), 18, 28, 0x9ED7FF);
-        graphics.drawString(this.font, "Friends", 18, 124, 0xFFFFFF);
-        graphics.drawString(this.font, "Conversations (click to open)", 230, 124, 0xFFFFFF);
-        graphics.drawString(this.font, "Messages", 470, 124, 0xFFFFFF);
+        graphics.drawString(this.font, "好友", 18, 118, 0xFFFFFF);
+        graphics.drawString(this.font, "会话（点击打开）", 230, 118, 0xFFFFFF);
+        graphics.drawString(this.font, "消息", 460, 118, 0xFFFFFF);
 
         List<String> friends = PopaApiClient.getFriends();
         for (int i = 0; i < Math.min(friends.size(), 12); i++) {
-            graphics.drawString(this.font, friends.get(i), 18, 144 + i * 14, 0xE5E5E5);
+            graphics.drawString(this.font, friends.get(i), 18, 138 + i * 14, 0xE5E5E5);
         }
         List<PopaApiClient.Conversation> conversations = PopaApiClient.getConversations();
         for (int i = 0; i < Math.min(conversations.size(), 12); i++) {
-            graphics.drawString(this.font, conversations.get(i).title(), 230, 144 + i * 14, 0x9ED7FF);
+            graphics.drawString(this.font, conversations.get(i).title(), 230, 138 + i * 14, 0x9ED7FF);
         }
         List<String> messages = PopaApiClient.getMessages();
         int start = Math.max(0, messages.size() - 14);
         for (int i = start; i < messages.size(); i++) {
             String line = messages.get(i).replace("\n", " ");
             if (line.length() > 42) line = line.substring(0, 39) + "...";
-            graphics.drawString(this.font, line, 470, 144 + (i - start) * 14, 0xE5E5E5);
+            graphics.drawString(this.font, line, 460, 138 + (i - start) * 14, 0xE5E5E5);
         }
-        graphics.drawString(this.font, "Offline accounts need no email. Save your password; forgotten passwords cannot be recovered.", 18, this.height - 66, 0xAAAAAA);
+        graphics.drawString(this.font, "仅支持游客登录；Token 仅保存在内存中。", 18, this.height - 66, 0xAAAAAA);
         super.render(graphics, mouseX, mouseY, delta);
     }
 
@@ -104,8 +102,8 @@ public final class PopaSocialScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mouseX = event.x();
         double mouseY = event.y();
-        if (mouseX >= 230 && mouseX <= 455 && mouseY >= 144 && mouseY < 144 + 12 * 14) {
-            int index = (int) ((mouseY - 144) / 14);
+        if (mouseX >= 230 && mouseX <= 450 && mouseY >= 138 && mouseY < 138 + 12 * 14) {
+            int index = (int) ((mouseY - 138) / 14);
             List<PopaApiClient.Conversation> conversations = PopaApiClient.getConversations();
             if (index >= 0 && index < conversations.size()) {
                 PopaApiClient.selectConversation(conversations.get(index).id());
@@ -116,5 +114,7 @@ public final class PopaSocialScreen extends Screen {
     }
 
     @Override
-    public boolean isPauseScreen() { return false; }
+    public boolean isPauseScreen() {
+        return false;
+    }
 }
