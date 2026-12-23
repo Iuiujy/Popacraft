@@ -13,7 +13,7 @@ import java.util.List;
 
 public final class PopaSocialScreen extends Screen {
     private final Screen parent;
-    private EditBox email;
+    private EditBox username;
     private EditBox password;
     private EditBox friendTarget;
     private EditBox message;
@@ -25,23 +25,27 @@ public final class PopaSocialScreen extends Screen {
 
     @Override
     protected void init() {
-        email = new EditBox(this.font, 18, 48, 190, 20, Component.literal("Email"));
-        email.setMaxLength(254);
-        email.setHint(Component.literal("Email"));
+        username = new EditBox(this.font, 18, 48, 190, 20, Component.literal("Username"));
+        username.setMaxLength(16);
+        username.setHint(Component.literal("Username"));
         password = new EditBox(this.font, 216, 48, 190, 20, Component.literal("Password"));
         password.setMaxLength(128);
         password.setHint(Component.literal("Password"));
         password.addFormatter((value, index) -> FormattedCharSequence.forward("*".repeat(value.length()), Style.EMPTY));
-        this.addRenderableWidget(email);
+        this.addRenderableWidget(username);
         this.addRenderableWidget(password);
         this.addRenderableWidget(Button.builder(Component.literal("Sign in"), button -> {
-            PopaApiClient.login(email.getValue(), password.getValue());
+            PopaApiClient.login(username.getValue(), password.getValue());
             password.setValue("");
-        }).bounds(414, 48, 86, 20).build());
+        }).bounds(414, 48, 78, 20).build());
+        this.addRenderableWidget(Button.builder(Component.literal("Register"), button -> {
+            PopaApiClient.registerOffline(username.getValue(), password.getValue());
+            password.setValue("");
+        }).bounds(496, 48, 78, 20).build());
         this.addRenderableWidget(Button.builder(Component.literal("Refresh"), button -> PopaApiClient.refreshSocial())
-                .bounds(506, 48, 82, 20).build());
+                .bounds(578, 48, 82, 20).build());
         this.addRenderableWidget(Button.builder(Component.literal("Sign out"), button -> PopaApiClient.logout())
-                .bounds(594, 48, 82, 20).build());
+                .bounds(594, 72, 82, 20).build());
 
         friendTarget = new EditBox(this.font, 18, 90, 210, 20, Component.literal("Username or account ID"));
         friendTarget.setMaxLength(64);
@@ -92,7 +96,7 @@ public final class PopaSocialScreen extends Screen {
             if (line.length() > 42) line = line.substring(0, 39) + "...";
             graphics.drawString(this.font, line, 470, 144 + (i - start) * 14, 0xE5E5E5);
         }
-        graphics.drawString(this.font, "Login token stays in memory only. Email must be verified.", 18, this.height - 66, 0xAAAAAA);
+        graphics.drawString(this.font, "Offline accounts need no email. Save your password; forgotten passwords cannot be recovered.", 18, this.height - 66, 0xAAAAAA);
         super.render(graphics, mouseX, mouseY, delta);
     }
 
