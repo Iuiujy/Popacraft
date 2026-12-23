@@ -92,3 +92,23 @@ test("private server settings require owner authentication", async () => {
   const response = await worker.fetch(new Request("https://api.popacraft.example/v1/servers/123e4567-e89b-42d3-a456-426614174000/settings"), { ...env, DB });
   assert.equal(response.status, 401);
 });
+
+test("Sipa exposes offline credentials and Minecraft Java sign-in without email onboarding", async () => {
+  const response = await worker.fetch(new Request("https://api.popacraft.example/"), {});
+  const html = await response.text();
+  assert.equal(response.status, 200);
+  assert.match(html, /离线账号登录/);
+  assert.match(html, /创建离线账号/);
+  assert.match(html, /Microsoft \/ Minecraft Java 正版登录/);
+  assert.match(html, /忘记密码后无法找回/);
+  assert.doesNotMatch(html, /for="email"/);
+  assert.doesNotMatch(html, /linkMinecraft/);
+});
+
+test("email verification endpoint is retired", async () => {
+  const response = await worker.fetch(new Request("https://api.popacraft.example/v1/auth/verify-email", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: "unused" })
+  }), { ...env, DB: {} });
+  assert.equal(response.status, 410);
+  assert.equal((await response.json()).error, "EMAIL_AUTH_DISABLED");
+});
