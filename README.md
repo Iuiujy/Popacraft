@@ -38,7 +38,7 @@
 
 ## 当前部署与外部配置
 - Worker：`https://popacraft-api.2196525070.workers.dev`
-- D1：Popacraft 主数据库；迁移 0001–0009 已应用，当前数据库约 428 KiB。
+- D1：Popacraft 主数据库；迁移 0001–0010 已应用，当前数据库约 456 KiB。
 - Workers Free + D1 Free；没有升级付费计划，没有启用 R2。
 - 账号不再依赖邮箱：离线账号只使用用户名和密码；忘记密码无法找回。Microsoft / Minecraft Java 正版账号通过 OAuth 登录。邮件验证流程已从新注册入口移除。
 - Microsoft / Xbox / Minecraft Java 正版登录使用 PKCE；正式启用仍需注册 Microsoft Entra Web 应用，配置回调地址，并在 Worker 中设置 MICROSOFT_CLIENT_ID 与 MICROSOFT_CLIENT_SECRET。离线账号不支持绑定、迁移或找回。
