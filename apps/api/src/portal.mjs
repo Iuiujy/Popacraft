@@ -32,7 +32,7 @@ var authToken=null,currentConversation=null,currentOther=null,myAccountId=null;
 var $=function(id){return document.getElementById(id)};
 var esc=function(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})};
 var note=function(text){$("notice").textContent=text;$("notice").classList.remove("hidden")};
-var query=new URLSearchParams(location.search);if(query.get("token")){api("/v1/auth/verify-email","POST",{token:query.get("token")}).then(function(){note("邮箱验证成功，现在可以登录。")}).catch(function(e){note("邮箱验证失败："+e.message)})}if(query.get("minecraft")){note(query.get("minecraft")==="linked"?"Minecraft Java 正版账号关联成功。":"Minecraft 账号关联未完成："+query.get("minecraft"))}
+var query=new URLSearchParams(location.search);if(query.get("minecraft")){note("Minecraft 登录状态："+query.get("minecraft"))}
 var api=async function(path,method,data){var r=await fetch(path,{method:method||"GET",headers:Object.assign({"accept":"application/json"},authToken?{"authorization":"Bearer "+authToken}: {},data?{"content-type":"application/json"}:{}),body:data?JSON.stringify(data):undefined});var d=null;if(r.status!==204){try{d=await r.json()}catch(e){d={error:"INVALID_RESPONSE"}}}if(!r.ok)throw new Error((d&&d.message)|| (d&&d.error)||("HTTP "+r.status));return d};
 var loginTicket=new URLSearchParams(location.hash.slice(1)).get("ticket");
 if(loginTicket){history.replaceState(null,"",location.pathname+location.search);api("/v1/auth/minecraft/complete","POST",{ticket:loginTicket}).then(function(d){authToken=d.token;showApp("Minecraft Java 正版账号")}).catch(function(e){note("正版登录未完成："+e.message)})}
