@@ -49,7 +49,7 @@ async function postJson(url,data){
 }
 function redirect(request,code){const u=new URL("/",request.url);u.searchParams.set("minecraft",code);return Response.redirect(u.toString(),303);}
 async function minecraftLoginStart(request,env){
-  if(!env.MICROSOFT_CLIENT_ID||!env.MICROSOFT_REDIRECT_URI)return json({error:"MICROSOFT_OAUTH_NOT_CONFIGURED",message:"正版登录尚未配置 Microsoft 公共客户端。"},503);
+  if(!env.MICROSOFT_CLIENT_ID||!env.MICROSOFT_CLIENT_SECRET||!env.MICROSOFT_REDIRECT_URI)return json({error:"MICROSOFT_OAUTH_NOT_CONFIGURED",message:"正版登录尚未配置 Microsoft Web 应用的 Client ID / Client Secret。"},503);
   const state=randomToken(),verifier=randomToken(),challenge=b64url(new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(verifier))));
   const now=Date.now();
   await env.DB.prepare("INSERT INTO minecraft_login_states (state_hash,code_verifier,created_at,expires_at) VALUES (?,?,?,?)").bind(await hash(state),verifier,now,now+600000).run();
@@ -62,7 +62,7 @@ async function finishMinecraftLogin(request,env,state,code){
   await env.DB.prepare("DELETE FROM minecraft_login_states WHERE state_hash=?").bind(stateHash).run();
   if(!record||record.expires_at<=Date.now())return redirect(request,"login_expired");
   try{
-    const form=new URLSearchParams({client_id:env.MICROSOFT_CLIENT_ID,grant_type:"authorization_code",code,redirect_uri:env.MICROSOFT_REDIRECT_URI,code_verifier:record.code_verifier,scope:"XboxLive.signin offline_access"});
+    const form=new URLSearchParams({client_id:env.MICROSOFT_CLIENT_ID,client_secret:env.MICROSOFT_CLIENT_SECRET,grant_type:"authorization_code",code,redirect_uri:env.MICROSOFT_REDIRECT_URI,code_verifier:record.code_verifier,scope:"XboxLive.signin offline_access"});
     const tokenResponse=await fetch("https://login.microsoftonline.com/consumers/oauth2/v2.0/token",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:form});
     const ms=await tokenResponse.json();if(!tokenResponse.ok||!ms.access_token)return redirect(request,"oauth_failed");
     const xbl=await postJson("https://user.auth.xboxlive.com/user/authenticate",{Properties:{AuthMethod:"RPS",SiteName:"user.auth.xboxlive.com",RpsTicket:"d="+ms.access_token},RelyingParty:"http://auth.xboxlive.com",TokenType:"JWT"});
