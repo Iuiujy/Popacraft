@@ -1,6 +1,6 @@
 import { handleCommunity } from "./community.mjs";
 import { portalResponse } from "./portal.mjs";
-import { handleIntegrations, encryptOutboxToken, deliverOutbox } from "./integrations.mjs";
+import { handleIntegrations } from "./integrations.mjs";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const VERIFY_TTL_MS = 15 * 60 * 1000;
 const PASSWORD_ITERATIONS = 210_000;
@@ -400,7 +400,6 @@ async function handle(request, env) {
   return response;
 }
 export default {
-  async scheduled(controller, env, ctx) { ctx.waitUntil(deliverOutbox(env)); },
   async fetch(request, env) {
     try { return await handle(request, env); }
     catch (error) {
