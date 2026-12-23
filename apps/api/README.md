@@ -121,8 +121,8 @@ Microsoft account linking still requires registering an OAuth application and ve
 - Existing Popa accounts can start a Microsoft authorization-code + PKCE flow at GET /v1/auth/microsoft/start.
 - The callback exchanges the authorization code, performs Xbox Live and XSTS authentication, then requests the Minecraft Java profile.
 - Only the Minecraft Java profile UUID and display name are stored; Microsoft, Xbox, XSTS, and Minecraft access tokens are discarded.
-- No Microsoft password is collected. A Microsoft public-client application registration is required before the flow can run.
-- Configure MICROSOFT_CLIENT_ID as a Worker variable. The callback URI is defined in wrangler.toml and the OAuth flow is bound to a short-lived one-use state and PKCE verifier.
+- No Microsoft password is collected. A Microsoft confidential Web client application registration is required before the flow can run.
+- Configure MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET as a Worker variable. The callback URI is defined in wrangler.toml and the OAuth flow is bound to a short-lived one-use state and PKCE verifier.
 - GET /v1/me/identities lists linked identities; DELETE /v1/me/identities/minecraft unlinks the current account.
 
 ## Encrypted email delivery
