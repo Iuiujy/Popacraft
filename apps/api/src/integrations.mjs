@@ -114,8 +114,8 @@ async function completeMinecraftLogin(request,env){
   await env.DB.prepare("INSERT INTO auth_sessions (session_id,token_hash,account_id,created_at,expires_at) VALUES (?,?,?,?,?)").bind(sessionId,await hash(token),row.account_id,now,expires).run();
   return json({token,tokenType:"Bearer",sessionId,expiresAt:expires,authMethod:"minecraft"});
 }
-async function microsoftStart(request,env){
-  const account=await currentAccount(request,env);if(!account)return json({error:"UNAUTHORIZED"},401);
+async function microsoftStart(){
+  return json({error:"IDENTITY_LINKING_DISABLED",message:"离线账号不支持绑定或迁移为正版身份。请在登录页直接使用 Microsoft / Minecraft Java 正版登录。"},410);
   if(!env.MICROSOFT_CLIENT_ID||!env.MICROSOFT_REDIRECT_URI)return json({error:"MICROSOFT_OAUTH_NOT_CONFIGURED",message:"Register a Microsoft public client application and configure its client ID and redirect URI first."},503);
   const state=randomToken(),verifier=randomToken(),challenge=b64url(new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(verifier))));
   const now=Date.now();
@@ -163,11 +163,6 @@ export async function handleIntegrations(request,env,url){
     const me=await currentAccount(request,env);if(!me)return json({error:"UNAUTHORIZED"},401);
     const rows=await env.DB.prepare("SELECT provider,subject_id,display_name,linked_at FROM external_identities WHERE account_id=?").bind(me.id).all();
     return json({identities:rows.results??[]});
-  }
-  if(path==="/v1/me/identities/minecraft"&&method==="DELETE"){
-    const me=await currentAccount(request,env);if(!me)return json({error:"UNAUTHORIZED"},401);
-    const r=await env.DB.prepare("DELETE FROM external_identities WHERE account_id=? AND provider='minecraft_java'").bind(me.id).run();
-    return json({unlinked:(r.meta?.changes??0)>0});
   }
   return null;
 }
