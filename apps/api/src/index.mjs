@@ -377,7 +377,7 @@ async function handle(request, env) {
     case "POST /v1/me/sessions/revoke-others": response = await revokeOtherSessions(request,env); break;
     case "GET /v1/me": {
       const a = await requireAccount(request, env);
-      response = a ? json({ id: a.id, email: a.email, username: a.username, emailVerified: a.email_verified === 1, createdAt: a.created_at }) : json({ error: "UNAUTHORIZED" }, 401);
+      response = a ? json({ id: a.id, username: a.username, authMethod: a.auth_method, createdAt: a.created_at }) : json({ error: "UNAUTHORIZED" }, 401);
       break;
     }
     case "POST /v1/servers/claims": response = await createServerClaim(request, env); break;
